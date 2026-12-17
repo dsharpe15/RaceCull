@@ -15,6 +15,7 @@ enum Theme {
 struct BigButton: View {
     var title: String
     var filled: Bool = true
+    var tint: Color? = nil
     var action: () -> Void
 
     var body: some View {
@@ -23,7 +24,7 @@ struct BigButton: View {
                 .font(.system(size: filled ? 34 : 22, weight: .bold, design: .rounded))
                 .frame(maxWidth: .infinity, minHeight: filled ? 88 : 64)
                 .background(filled ? Color.white : Theme.card)
-                .foregroundStyle(filled ? Color.black : Color.white)
+                .foregroundStyle(tint ?? (filled ? Color.black : Color.white))
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(.plain)

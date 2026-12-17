@@ -75,7 +75,7 @@ final class ConfigEditor: ObservableObject {
     static let sections: [Section] = [
         Section(title: "Run", fields: [
             Field(key: "thumbnailMaxPixel", title: "Thumbnail long edge", help: "Decoded size in pixels. 1800 keeps the full 24 megapixel file off the CPU.", integer: true),
-            Field(key: "maxConcurrent", title: "Photos at once", help: "1 stays cooler in a backpack. 2 overlaps the USB read.", integer: true),
+            Field(key: "maxConcurrent", title: "Photos at once", help: "3 overlaps the USB read with scoring. Lower it if the iPad gets hot.", integer: true),
             Field(key: "gridColumns", title: "Sharpness columns", help: "Grid used for the Laplacian tiles.", integer: true),
             Field(key: "gridRows", title: "Sharpness rows", help: "Grid used for the Laplacian tiles.", integer: true)
         ]),

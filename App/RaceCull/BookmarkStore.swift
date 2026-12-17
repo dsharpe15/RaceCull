@@ -47,11 +47,9 @@ enum ConfigStore {
         documentsURL().appendingPathComponent(DestinationLayout.modelFileName)
     }
 
+    /// CullMaster’s Documents folder, plus one event subfolder when the name field is filled in.
     static func defaultRunFolder(raceName: String) -> URL {
-        let name = DestinationLayout.sanitizeRaceName(raceName)
-        return documentsURL()
-            .appendingPathComponent("RaceCull", isDirectory: true)
-            .appendingPathComponent(name, isDirectory: true)
+        DestinationLayout.runFolder(in: documentsURL(), eventName: raceName)
     }
 
     static func loadAppConfig() -> CullConfig {

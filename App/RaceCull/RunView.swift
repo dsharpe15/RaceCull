@@ -29,10 +29,10 @@ struct RunView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Race name")
+                    Text("Event / Race name")
                         .font(.system(size: 18, weight: .semibold, design: .rounded))
                         .foregroundStyle(Theme.secondary)
-                    TextField("Philadelphia or leave blank for today’s date", text: $model.raceName)
+                    TextField("Optional — leave blank for flat T1–Rejects", text: $model.raceName)
                         .textFieldStyle(.plain)
                         .font(.system(size: 28, weight: .semibold, design: .rounded))
                         .padding(16)
@@ -102,6 +102,19 @@ struct RunView: View {
                     .accessibilityHint("Opens this run folder in the Files app")
                 }
 
+                if model.showClearRejects {
+                    BigButton(title: "Clear Rejects", filled: false, tint: Theme.bad) {
+                        model.requestCleanup(.rejects)
+                    }
+                    .accessibilityHint("Deletes copied JPEGs in Rejects. The SD card is not changed.")
+                }
+                if model.showDeleteProduction {
+                    BigButton(title: "Delete Production Copies", filled: false, tint: Theme.destructive) {
+                        model.requestCleanup(.productionCopies)
+                    }
+                    .accessibilityHint("Deletes copied JPEGs in T1, T2, T3, and Rejects. The SD card is not changed.")
+                }
+
                 if !model.summary.isEmpty {
                     Text(model.summary)
                         .font(.system(size: 16, weight: .regular, design: .monospaced))
@@ -126,6 +139,23 @@ struct RunView: View {
         }
         .fullScreenCover(item: $model.activeBucket) { bucket in
             PhotoViewer(model: model, bucket: bucket)
+        }
+        .alert(
+            Text(model.cleanupPrompt?.title ?? "Clean up copies"),
+            isPresented: Binding(
+                get: { model.cleanupPrompt != nil },
+                set: { if !$0 { model.cleanupPrompt = nil } }
+            ),
+            presenting: model.cleanupPrompt
+        ) { prompt in
+            Button("Cancel", role: .cancel) {}
+            if prompt.plan.fileCount > 0 {
+                Button(prompt.title, role: .destructive) {
+                    model.performCleanup(prompt)
+                }
+            }
+        } message: { prompt in
+            Text(prompt.plan.message)
         }
     }
 

@@ -6,7 +6,7 @@ public struct CullConfig: Codable, Equatable, Sendable {
     public var thumbnailMaxPixel: Int
     public var gridColumns: Int
     public var gridRows: Int
-    /// Photos processed at once. 1 stays cooler in a backpack. 2 overlaps the USB read.
+    /// Photos in flight. 3 lets the next USB read overlap scoring on the A16.
     public var maxConcurrent: Int
     /// Laplacian variance that maps to a sharpness score of 1.
     public var sharpSaturation: Double
@@ -51,7 +51,7 @@ public struct CullConfig: Codable, Equatable, Sendable {
         thumbnailMaxPixel: Int = 1800,
         gridColumns: Int = 8,
         gridRows: Int = 6,
-        maxConcurrent: Int = 1,
+        maxConcurrent: Int = 3,
         sharpSaturation: Double = 2500,
         faceSizeSaturation: Double = 0.03,
         ratioSaturation: Double = 2,

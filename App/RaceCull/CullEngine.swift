@@ -347,7 +347,8 @@ enum CullEngine {
         return consecutive
     }
 
-    /// Copies into the destination. Never deletes or writes on the source card.
+    /// Scores one JPEG and, unless this is a dry run, writes the copy. The card is never modified.
+    /// Normal files are read once into `Data`. That buffer supplies the EXIF header, the thumbnail, and the destination write, then it is released.
     private static func process(
         file: SourceFile,
         config: CullConfig,
@@ -359,12 +360,74 @@ enum CullEngine {
         log: RunLog,
         onEvent: @escaping @Sendable (EngineEvent) async -> Void
     ) async -> Bool {
-        let header: PhotoHeader
+        let byteCount: Int64
         do {
-            header = try ImageLoading.header(of: file.url)
+            byteCount = try ImageLoading.fileSize(of: file.url)
         } catch {
             return true
         }
+        if byteCount > ImageLoading.singleReadByteCap {
+            let header: PhotoHeader
+            do {
+                header = try ImageLoading.header(of: file.url)
+            } catch {
+                return true
+            }
+            return await finish(
+                file: file,
+                payload: .streamed,
+                header: header,
+                config: config,
+                model: model,
+                dryRun: dryRun,
+                destination: destination,
+                total: total,
+                started: started,
+                log: log,
+                onEvent: onEvent
+            )
+        }
+        let data: Data
+        do {
+            // `.uncached` keeps a one-shot SD read out of the file-system cache.
+            data = try Data(contentsOf: file.url, options: [.uncached])
+        } catch {
+            return true
+        }
+        let header = ImageLoading.header(from: data, fileSize: byteCount)
+        return await finish(
+            file: file,
+            payload: .memory(data),
+            header: header,
+            config: config,
+            model: model,
+            dryRun: dryRun,
+            destination: destination,
+            total: total,
+            started: started,
+            log: log,
+            onEvent: onEvent
+        )
+    }
+
+    private enum CardPayload {
+        case memory(Data)
+        case streamed
+    }
+
+    private static func finish(
+        file: SourceFile,
+        payload: CardPayload,
+        header: PhotoHeader,
+        config: CullConfig,
+        model: GradeModel,
+        dryRun: Bool,
+        destination: URL,
+        total: Int,
+        started: Date,
+        log: RunLog,
+        onEvent: @escaping @Sendable (EngineEvent) async -> Void
+    ) async -> Bool {
         let filename = file.url.lastPathComponent
         let key = PhotoKey(filename: filename, dateTimeOriginal: header.dateTimeOriginal, fileSize: header.fileSize)
         if await log.shouldSkip(key.value, dryRun: dryRun) {
@@ -382,7 +445,14 @@ enum CullEngine {
         }
 
         let scored: (PhotoFeatures, CullDecision) = autoreleasepool { () -> (PhotoFeatures, CullDecision) in
-            guard let decoded = try? ImageLoading.thumbnail(of: file.url, maxPixel: config.thumbnailMaxPixel) else {
+            let decoded: DecodedPhoto?
+            switch payload {
+            case .memory(let data):
+                decoded = try? ImageLoading.thumbnail(from: data, maxPixel: config.thumbnailMaxPixel)
+            case .streamed:
+                decoded = try? ImageLoading.thumbnail(of: file.url, maxPixel: config.thumbnailMaxPixel)
+            }
+            guard let decoded else {
                 let decision = CullPipeline.decide(features: .unreadable, config: config, model: model)
                 return (.unreadable, decision)
             }
@@ -409,8 +479,16 @@ enum CullEngine {
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let target = folder.appendingPathComponent(name)
-                // copyItem only. The SD card is never modified.
-                try FileManager.default.copyItem(at: file.url, to: target)
+                switch payload {
+                case .memory(let data):
+                    // Write the bytes already read. Never copyItem, and never write back to the card.
+                    if FileManager.default.fileExists(atPath: target.path) {
+                        throw CocoaError(.fileWriteFileExists)
+                    }
+                    try data.write(to: target, options: .atomic)
+                case .streamed:
+                    try FileManager.default.copyItem(at: file.url, to: target)
+                }
             } catch {
                 copyFailed = true
             }
