@@ -3,13 +3,36 @@
 
 default_platform(:ios)
 
-TEAMID = ENV["TEAMID"]
-GH_PAT = ENV["GH_PAT"]
+# A secret pasted from a text file often has a trailing newline. Strip that
+# before Match or the App Store Connect API sees it. The p8 keeps its internal lines.
+def strip_secret(value)
+  value.to_s.sub(/\A[[:space:]]+/, "").sub(/[[:space:]]+\z/, "")
+end
+
+def strip_p8(value)
+  lines = value.to_s.gsub(/\r\n?/, "\n").split("\n", -1)
+  lines.shift while lines.first && lines.first.strip.empty?
+  lines.pop while lines.last && lines.last.strip.empty?
+  return "" if lines.empty?
+  "#{lines.join("\n")}\n"
+end
+
+TEAMID = strip_secret(ENV["TEAMID"])
+GH_PAT = strip_secret(ENV["GH_PAT"])
 GITHUB_WORKSPACE = ENV["GITHUB_WORKSPACE"] || Dir.pwd
-GITHUB_REPOSITORY_OWNER = ENV["GITHUB_REPOSITORY_OWNER"]
-FASTLANE_KEY_ID = ENV["FASTLANE_KEY_ID"]
-FASTLANE_ISSUER_ID = ENV["FASTLANE_ISSUER_ID"]
-FASTLANE_KEY = ENV["FASTLANE_KEY"]
+GITHUB_REPOSITORY_OWNER = strip_secret(ENV["GITHUB_REPOSITORY_OWNER"])
+ENV["GITHUB_REPOSITORY_OWNER"] = GITHUB_REPOSITORY_OWNER
+FASTLANE_KEY_ID = strip_secret(ENV["FASTLANE_KEY_ID"])
+FASTLANE_ISSUER_ID = strip_secret(ENV["FASTLANE_ISSUER_ID"])
+FASTLANE_KEY = strip_p8(ENV["FASTLANE_KEY"])
+MATCH_PASSWORD = strip_secret(ENV["MATCH_PASSWORD"])
+ENV["TEAMID"] = TEAMID
+ENV["GH_PAT"] = GH_PAT
+ENV["GH_TOKEN"] = GH_PAT
+ENV["FASTLANE_KEY_ID"] = FASTLANE_KEY_ID
+ENV["FASTLANE_ISSUER_ID"] = FASTLANE_ISSUER_ID
+ENV["FASTLANE_KEY"] = FASTLANE_KEY
+ENV["MATCH_PASSWORD"] = MATCH_PASSWORD
 PROJECT = "#{GITHUB_WORKSPACE}/App/RaceCull.xcodeproj"
 APP_ID = "com.#{TEAMID}.RaceCull"
 

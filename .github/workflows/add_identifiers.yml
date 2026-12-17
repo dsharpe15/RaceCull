@@ -18,10 +18,20 @@ jobs:
   identifiers:
     name: Add Identifiers
     needs: validate
-    runs-on: macos-latest
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-26-intel' }}
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v5
+
+      - name: Sanitize secrets
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+          TEAMID: ${{ secrets.TEAMID }}
+          FASTLANE_ISSUER_ID: ${{ secrets.FASTLANE_ISSUER_ID }}
+          FASTLANE_KEY_ID: ${{ secrets.FASTLANE_KEY_ID }}
+          FASTLANE_KEY: ${{ secrets.FASTLANE_KEY }}
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+        run: bash .github/scripts/sanitize-secrets.sh
 
       - name: Install Project Dependencies
         run: bundle install
@@ -31,10 +41,3 @@ jobs:
 
       - name: Create bundle id and App Store Connect app
         run: bundle exec fastlane identifiers
-        env:
-          TEAMID: ${{ secrets.TEAMID }}
-          GH_PAT: ${{ secrets.GH_PAT }}
-          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
-          FASTLANE_KEY_ID: ${{ secrets.FASTLANE_KEY_ID }}
-          FASTLANE_ISSUER_ID: ${{ secrets.FASTLANE_ISSUER_ID }}
-          FASTLANE_KEY: ${{ secrets.FASTLANE_KEY }}

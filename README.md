@@ -150,7 +150,7 @@ On GitHub, open this repository → **Settings → Secrets and variables → Act
 | `GH_PAT` | GitHub personal access token with the **repo** and **workflow** scopes, able to read your private `Match-Secrets` repo. |
 | `MATCH_PASSWORD` | The password that decrypts `Match-Secrets`. The same one Loop uses. |
 
-Do not put these values in the repository files.
+Do not put these values in the repository files. The workflows trim spaces and line breaks around each value before using it, including a newline left on the end when a token is copied from a text file. The `.p8` key keeps the line breaks inside the file.
 
 ### 2. Run the workflows in this order
 
@@ -161,7 +161,7 @@ On the repository **Actions** tab, run them with **Run workflow**. Wait for each
 3. **3. Create Certificates** — adds a RaceCull App Store profile to `Match-Secrets`. It reuses the distribution certificate Loop already has.
 4. **4. Build RaceCull** — archives the app and uploads it to TestFlight. Later builds are just this workflow. It checks the certificate first.
 
-The runners are GitHub’s standard `macos-latest` (the Apple steps) and `ubuntu-latest` (the token check). You do not need a Mac, Xcode, or a local fastlane install.
+The Apple steps run on the free Intel runner `macos-26-intel` (Xcode 26.6, which can still build an iPadOS 17 app and is what App Store Connect expects). The token check stays on `ubuntu-latest`. To use a different Mac runner, set the repository variable `MACOS_RUNNER` (for example `macos-15-intel`). You do not need a Mac, Xcode, or a local fastlane install.
 
 If step 2 fails because the name “RaceCull” is already taken on the App Store, create the app yourself in [App Store Connect](https://appstoreconnect.apple.com): any available name, bundle id `com.<TEAMID>.RaceCull`, SKU `racecull` plus your team id. Then run step 2 again (it will see the app) and continue with step 3.
 
