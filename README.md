@@ -1,6 +1,6 @@
 # RaceCull
 
-CullMaster sorts marathon JPEGs on an iPad. You point it at a Sony a6400 card, it scores every frame once, and it **copies** the files into tier folders. The card is never modified and nothing is deleted. The home screen and Files app show **CullMaster**. The Xcode target, bundle id (`com.<TEAMID>.RaceCull`), and the build workflows stay RaceCull.
+CullMaster sorts marathon JPEGs on an iPad. You point it at a Sony a6400 card, it scores every frame once, and it **copies** the files into tier folders. The card is never modified. A copied reject can be deleted from the Rejects viewer; that removes only the iPad copy. The home screen and Files app show **CullMaster**. The Xcode target, bundle id (`com.<TEAMID>.RaceCull`), and the build workflows stay RaceCull.
 
 It is an iPad-only SwiftUI app (iPadOS 17 or later). Face measurements come from Apple’s Vision framework. The tier rules, logs, manifest, and the small on-device grade model live in the `RaceCullCore` Swift package so they can be tested without an iPad.
 
@@ -62,6 +62,8 @@ The 14 features are:
 Rejects are then split into Blur, Exposure (under / over / both), FocusMiss, Empty, and NearMiss.
 
 `logs/cull-manifest.jsonl` is one JSON object per line. A crash cannot tear up earlier lines. Re-open the app and tap Start: files already in the manifest are skipped.
+
+In the Rejects viewer, **Delete** removes that copied JPEG from the iPad immediately, with no confirmation. The original on the card is left alone. The manifest keeps the row and clears the copy path, so a later run on the same folder does not copy the deleted photo back. Keep and Move are unchanged.
 
 A dry run writes the same logs and does not copy. A later real run on the same card still copies those files. A real run is not repeated.
 

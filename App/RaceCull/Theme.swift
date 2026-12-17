@@ -9,6 +9,7 @@ enum Theme {
     static let t2 = Color(red: 1.0, green: 0.88, blue: 0.35)
     static let t3 = Color(red: 0.55, green: 0.82, blue: 1.0)
     static let bad = Color(red: 1.0, green: 0.55, blue: 0.48)
+    static let destructive = Color(red: 0.78, green: 0.11, blue: 0.14)
 }
 
 struct BigButton: View {

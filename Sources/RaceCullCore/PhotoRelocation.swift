@@ -138,6 +138,14 @@ public enum ReviewCatalog {
         return "\(clamped + 1) of \(count)"
     }
 
+    /// Slot to show after the photo at `position` leaves this bucket.
+    /// The next photo occupies the same slot. `nil` means the bucket is empty and the viewer should close.
+    public static func indexAfterRemoval(position: Int, remainingCount: Int) -> Int? {
+        guard remainingCount > 0 else { return nil }
+        if position < 0 { return 0 }
+        return min(position, remainingCount - 1)
+    }
+
     public static func counts(entries: [ManifestEntry]) -> TierCounts {
         var counts = TierCounts()
         for entry in entries {
@@ -172,15 +180,20 @@ public enum RunFolderPaths {
 
     /// Resolved file URL when `relativePath` stays inside `runFolder` after symlinks are resolved.
     public static func fileURL(runFolder: URL, relativePath: String) -> URL? {
+        guard let joined = joinedURL(runFolder: runFolder, relativePath: relativePath) else { return nil }
+        let resolved = canonical(joined)
+        guard isInside(resolved, root: canonical(runFolder)) else { return nil }
+        return resolved
+    }
+
+    /// Path joined onto the run folder without following symlinks.
+    static func joinedURL(runFolder: URL, relativePath: String) -> URL? {
         guard isSafeRelative(relativePath) else { return nil }
-        let root = canonical(runFolder)
-        var url = root
+        var url = canonical(runFolder)
         for part in relativePath.split(separator: "/") {
             url.appendPathComponent(String(part))
         }
-        let resolved = canonical(url)
-        guard isInside(resolved, root: root) else { return nil }
-        return resolved
+        return url
     }
 
     public static func manifestURL(runFolder: URL) -> URL {
@@ -282,7 +295,7 @@ public enum CopiedPhotoMover {
 
         let updated = updatedEntry(entry, bucket: bucket, relativePath: relative, now: now)
         do {
-            try appendManifest(updated, runFolder: runFolder)
+            try appendManifestEntry(updated, runFolder: runFolder)
         } catch {
             try? fileManager.moveItem(at: destinationURL, to: sourceURL)
             throw PhotoMoveError.manifestFailed(error.localizedDescription)
@@ -306,12 +319,117 @@ public enum CopiedPhotoMover {
         }
         return copy
     }
+}
 
-    private static func appendManifest(_ entry: ManifestEntry, runFolder: URL) throws {
-        let appender = try LineAppender(creatingAt: RunFolderPaths.manifestURL(runFolder: runFolder))
-        try appender.append(entry)
-        try appender.close()
+public enum PhotoDeleteError: Error, Equatable, CustomStringConvertible {
+    case dryRun
+    case noCopiedFile
+    case unsafePath
+    case notAReject
+    case missingFile
+    case outsideRunFolder
+    case deleteFailed(String)
+    case manifestFailed(String)
+
+    public var description: String {
+        switch self {
+        case .dryRun: return "Dry-run photos are not copied, so there is nothing to delete."
+        case .noCopiedFile: return "That photo has no copied file in the run folder."
+        case .unsafePath: return "The copied path is outside the run folder."
+        case .notAReject: return "Only a copied reject can be deleted from the iPad."
+        case .missingFile: return "The copied file is no longer in the run folder."
+        case .outsideRunFolder: return "Refused to touch a file outside the run folder."
+        case .deleteFailed(let detail): return "Couldn't delete the copied file. \(detail)"
+        case .manifestFailed(let detail): return "Couldn't update the manifest. \(detail)"
+        }
     }
+}
+
+public enum CopiedPhotoDeleter {
+    /// Stored on the manifest line so a reader can see the iPad copy was removed.
+    /// The key stays, with an empty destination, so a later run on this folder skips the photo.
+    public static let copyDeletedMarker = "copy_deleted"
+
+    /// Deletes one copied reject JPEG inside `runFolder`.
+    /// The manifest source path (the SD card) is never opened, deleted, or written.
+    /// `removeItem` runs only after the resolved file URL is confirmed inside `runFolder`.
+    public static func deleteCopy(
+        entry: ManifestEntry,
+        runFolder: URL,
+        now: Date = Date(),
+        fileManager: FileManager = .default
+    ) throws -> ManifestEntry {
+        if entry.dryRun { throw PhotoDeleteError.dryRun }
+        if entry.destinationRelativePath.isEmpty { throw PhotoDeleteError.noCopiedFile }
+        guard RunFolderPaths.isSafeRelative(entry.destinationRelativePath) else {
+            throw PhotoDeleteError.unsafePath
+        }
+        guard ReviewCatalog.bucket(of: entry) == .rejects else {
+            throw PhotoDeleteError.notAReject
+        }
+        guard let joined = RunFolderPaths.joinedURL(runFolder: runFolder, relativePath: entry.destinationRelativePath) else {
+            throw PhotoDeleteError.unsafePath
+        }
+        guard let resolved = RunFolderPaths.fileURL(runFolder: runFolder, relativePath: entry.destinationRelativePath) else {
+            throw PhotoDeleteError.unsafePath
+        }
+        // A symlink, including one that points at another file inside the run folder, is not a copied JPEG.
+        if (try? fileManager.destinationOfSymbolicLink(atPath: joined.path)) != nil {
+            throw PhotoDeleteError.unsafePath
+        }
+
+        var isDirectory: ObjCBool = false
+        guard fileManager.fileExists(atPath: joined.path, isDirectory: &isDirectory) else {
+            throw PhotoDeleteError.missingFile
+        }
+        guard !isDirectory.boolValue else { throw PhotoDeleteError.unsafePath }
+
+        // Both the joined path and the symlink-resolved path have to stay inside the run folder.
+        guard RunFolderPaths.isInside(joined, root: runFolder), RunFolderPaths.isInside(resolved, root: runFolder) else {
+            throw PhotoDeleteError.outsideRunFolder
+        }
+
+        let preserved: Data
+        do {
+            preserved = try Data(contentsOf: joined)
+            guard RunFolderPaths.isInside(joined, root: runFolder) else {
+                throw PhotoDeleteError.outsideRunFolder
+            }
+            try fileManager.removeItem(at: joined)
+        } catch let error as PhotoDeleteError {
+            throw error
+        } catch {
+            throw PhotoDeleteError.deleteFailed(error.localizedDescription)
+        }
+
+        let updated = deletedEntry(entry, now: now)
+        do {
+            try appendManifestEntry(updated, runFolder: runFolder)
+        } catch {
+            if !fileManager.fileExists(atPath: joined.path) {
+                try? preserved.write(to: joined, options: .atomic)
+            }
+            throw PhotoDeleteError.manifestFailed(error.localizedDescription)
+        }
+        return updated
+    }
+
+    static func deletedEntry(_ entry: ManifestEntry, now: Date) -> ManifestEntry {
+        var copy = entry
+        copy.destinationRelativePath = ""
+        copy.dryRun = false
+        copy.processedAt = ISO8601DateFormatter().string(from: now)
+        if !copy.secondaryReasons.contains(copyDeletedMarker) {
+            copy.secondaryReasons.append(copyDeletedMarker)
+        }
+        return copy
+    }
+}
+
+private func appendManifestEntry(_ entry: ManifestEntry, runFolder: URL) throws {
+    let appender = try LineAppender(creatingAt: RunFolderPaths.manifestURL(runFolder: runFolder))
+    try appender.append(entry)
+    try appender.close()
 }
 
 public enum FilesLink {

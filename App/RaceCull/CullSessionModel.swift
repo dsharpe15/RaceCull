@@ -328,6 +328,20 @@ final class CullSessionModel: ObservableObject {
         return RunFolderPaths.fileURL(runFolder: runFolder, relativePath: photo.entry.destinationRelativePath)
     }
 
+    /// Deletes the copied reject inside the run folder and records that in the manifest. The SD card is not opened.
+    func deleteCopiedReject(_ photo: ReviewPhoto) {
+        guard !relocateInFlight, let runFolder else { return }
+        relocateInFlight = true
+        defer { relocateInFlight = false }
+        do {
+            _ = try CopiedPhotoDeleter.deleteCopy(entry: photo.entry, runFolder: runFolder)
+            viewerMessage = nil
+            refreshCopiedCatalog()
+        } catch {
+            viewerMessage = "Couldn't delete that copy. The card was not changed."
+        }
+    }
+
     /// Moves the copied file inside the run folder and rewrites the manifest. The SD card is not opened.
     func relocate(_ photo: ReviewPhoto, to bucket: ReviewBucket) {
         guard !relocateInFlight, let runFolder else { return }
