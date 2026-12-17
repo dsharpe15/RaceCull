@@ -164,14 +164,21 @@ platform :ios do
       api_key: key,
       initial_build_number: 0
     )
-    current = previous + 1
+    # The upload does not wait for Apple to finish processing, so the next run can
+    # still see the old TestFlight number. github.run_number only goes up, so the
+    # higher of the two is a build number Apple has not already accepted.
+    run_number = ENV["GITHUB_RUN_NUMBER"].to_i
+    current = [previous + 1, run_number].max
     increment_build_number(
       xcodeproj: PROJECT,
       build_number: current
     )
 
+    # Download the profile Dave already created. Do not write Match-Secrets from a build.
+    ENV["MATCH_READONLY"] = "true"
     match(
       type: "appstore",
+      readonly: true,
       git_basic_authorization: match_auth,
       app_identifier: [APP_ID]
     )
