@@ -21,7 +21,7 @@ struct RunView: View {
                     folderRow(title: "Copy into", value: model.destinationLabel, button: "Pick folder") {
                         pickingDestination = true
                     }
-                    Button("Use the RaceCull folder in Files") {
+                    Button("Use the CullMaster folder in Files") {
                         model.useAppFolder()
                     }
                     .font(.system(size: 18, weight: .semibold, design: .rounded))

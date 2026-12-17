@@ -17,7 +17,7 @@ struct RootView: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
-                Text("RaceCull")
+                Text("CullMaster")
                     .font(.system(size: 34, weight: .bold, design: .rounded))
                     .foregroundStyle(Theme.text)
                 HStack(spacing: 8) {

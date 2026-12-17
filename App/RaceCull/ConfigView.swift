@@ -7,7 +7,7 @@ struct ConfigView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("These thresholds decide the tier folders. They are saved as racecull-config.json in the RaceCull folder in Files. A copy of that file inside a run folder overrides this one for that run.")
+                Text("These thresholds decide the tier folders. They are saved as racecull-config.json in the CullMaster folder in Files. A copy of that file inside a run folder overrides this one for that run.")
                     .font(.system(size: 20, weight: .medium, design: .rounded))
                     .foregroundStyle(Theme.secondary)
                     .fixedSize(horizontal: false, vertical: true)

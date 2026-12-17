@@ -102,7 +102,7 @@ public enum SummaryLog {
         let started = iso(timing.startedAt)
         let finished = iso(timing.finishedAt)
         var lines: [String] = []
-        lines.append("RaceCull summary")
+        lines.append("CullMaster summary")
         lines.append("Race: \(timing.raceName.isEmpty ? "(unnamed)" : timing.raceName)")
         lines.append("Dry run: \(timing.dryRun ? "yes — nothing was copied" : "no")")
         lines.append("Started: \(started)")
