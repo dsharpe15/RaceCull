@@ -1,2 +1,188 @@
 # RaceCull
-image processing
+
+RaceCull sorts marathon JPEGs on an iPad. You point it at a Sony a6400 card, it scores every frame once, and it **copies** the files into tier folders. The card is never modified and nothing is deleted.
+
+It is an iPad-only SwiftUI app (iPadOS 17 or later). Face measurements come from Apple’s Vision framework. The tier rules, logs, manifest, and the small on-device grade model live in the `RaceCullCore` Swift package so they can be tested without an iPad.
+
+Speed on a base 11-inch iPad, reading a card through a USB 2 hub, is **not known until you time a real run**. The summary file records seconds per photo. Start with one photo at a time (`maxConcurrent` is 1) so the iPad stays cooler in a backpack. Raise it to 2 in the thresholds screen if the iPad stays comfortable and you want the next read to overlap the current score.
+
+## What a run produces
+
+The default destination is in the app’s Documents folder, which the Files app shows as:
+
+`On My iPad → RaceCull → RaceCull → <race name or date>`
+
+Example for a race named Philadelphia:
+
+```
+RaceCull/Philadelphia/
+  T1/
+  T2/
+  T3/
+  Rejects/
+    Blur/
+    Exposure/
+    FocusMiss/
+    Empty/
+    NearMiss/
+  logs/
+    cull-features.csv
+    cull-summary.txt
+    cull-manifest.jsonl
+    racecull-config.used.json
+```
+
+`T1`, `T2`, and `T3` are the keepers. Rejects are filed by the main reason. A file that almost passed the last keeper test goes in `Rejects/NearMiss` so you can glance at it later. Exposure rejects are marked under, over, or both in the CSV and the summary.
+
+If `DSC00001.JPG` is already in the destination, the copy is named `DSC00001_2.JPG`. The original on the card is left alone. a6400 names repeat across cards and after the counter rolls over, so the log is **not** keyed by filename. The key is filename + EXIF DateTimeOriginal + file size.
+
+### Logs
+
+`logs/cull-features.csv` has one row per scoring, including all 14 features, the 0–100 grade, the tier, the destination folder, and for rejects a primary reason, secondary reasons, closeness to T3 (0–100), and the exposure direction.
+
+The 14 features are:
+
+| Group | Columns |
+| --- | --- |
+| Face | `face_found`, `face_sharpness`, `frontal`, `both_eyes`, `face_size`, `face_exposure`, `edge_cut_or_blocked` |
+| Sharpness | `sharpest_tile`, `background_sharpness`, `subject_background_ratio` |
+| Exposure | `mean_brightness`, `highlight_clip`, `shadow_clip` |
+| Frame | `misfire_empty` |
+
+`logs/cull-summary.txt` is the human read. It has this run’s elapsed time, seconds per photo, and photos per second, then a waterfall of everything in the manifest:
+
+```
+  2000 in
+  55 T1    1945 left
+  500 T2    1445 left
+  800 T3    645 left
+  645 rejects
+```
+
+Rejects are then split into Blur, Exposure (under / over / both), FocusMiss, Empty, and NearMiss.
+
+`logs/cull-manifest.jsonl` is one JSON object per line. A crash cannot tear up earlier lines. Re-open the app and tap Start: files already in the manifest are skipped.
+
+A dry run writes the same logs and does not copy. A later real run on the same card still copies those files. A real run is not repeated.
+
+## How a photo gets its tier
+
+Each photo is decoded once, down to a long edge of about 1800 pixels (ImageIO thumbnail, not the full 24 megapixel bitmap), scored once, and then the rules run in order. The first tier it qualifies for wins.
+
+1. **T1** — a usable face, sharp, decent size, decent exposure, both eyes open, and yaw/roll inside the frontal limits (looking at the camera).
+2. **T2** — a usable face that is sharp enough, but not looking: profile, eyes down, or sunglasses.
+3. **T3** — no usable face, and the frame itself is sharp, reasonably exposed, and not a misfire. Hats, runners turned away, groups, tiny background faces, and faces cut by the edge land here when the frame is sharp.
+4. **Reject** — everything else. Nothing is deleted.
+   - **Empty** — flat, black, or white frame (misfire).
+   - **Exposure** — too dark or too bright, or too much clipped shadow or highlight. The CSV says under, over, or both.
+   - **FocusMiss** — the background is sharp and the subject is softer. Focus landed on the crowd.
+   - **Blur** — nothing in the frame is sharp.
+   - **NearMiss** — it missed T3, but the worst failing gate is still within `nearMissMinCloseness` (default 70). Worth a look.
+
+A face is “usable” when Vision finds it, it is larger than `usableFaceMinArea`, and it is not cut off by the frame edge or missing its landmarks. Tiny faces and edge-cut faces are not T1 or T2.
+
+The 0–100 grade is separate from the folder. With no training it uses hand-set weights. After Train, it uses the saved logistic-regression weights. Changing the grade does not change which folder a photo is copied into. The thresholds do that.
+
+Sharpness is the variance of a Laplacian over an 8×6 grid on the thumbnail. `sharpest_tile` in the CSV is that raw number. The defaults below are a starting point. After one race, sort the CSV by `sharpest_tile` and move `t3MinSharpestTile` to sit between the frames you consider sharp and the ones you consider soft.
+
+## Using it on race day
+
+1. Plug the card in through the hub. In RaceCull, tap **Pick card** and choose the card’s DCIM folder (or the folder of JPEGs). The bookmark is remembered if the app is killed while that card stays mounted. A new card needs a new pick; a6400 names are not unique.
+2. Leave the destination on the RaceCull folder, or pick another folder. Type a race name, or leave it blank and the folder is today’s date.
+3. Optional: turn on **Dry run** to fill the CSV without copying, tune the thresholds, then run for real.
+4. Tap **Start**. The screen stays on while the run is going. Pause stops after the current photo. Start again to continue. Progress, tier counts, elapsed time, ETA, and photos per second stay on the Run screen.
+5. Guided Access and minimum brightness are fine. Pick the folders before you turn Guided Access on. The type is large and the background is black so it can still be read dimmed.
+6. When you get home, open Files → On My iPad → RaceCull and copy the run folder off the iPad. The card still has every original.
+
+If the app is backgrounded or iOS kills it, the manifest is already flushed after each photo. Tap Start again. Photos already logged are skipped.
+
+A JPEG that cannot be decoded is copied into `Rejects/Empty` and logged, so you can see it. If the card disappears (several reads fail in a row), the run pauses and does not mark those files done.
+
+## Tuning the thresholds
+
+Open **Thresholds** in the app, edit the numbers, and tap **Save thresholds**. That writes:
+
+`On My iPad → RaceCull → racecull-config.json`
+
+The next run uses that file. If a run folder already contains its own `racecull-config.json`, that copy wins for that folder. The file actually used is also written to `logs/racecull-config.used.json`.
+
+The same defaults are in `Config/racecull-config.default.json`. Reset in the app puts those back. You do not need a new TestFlight build to change a number.
+
+Values worth touching after you have a CSV:
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `maxConcurrent` | 1 | Photos in flight. Use 1 for heat. Try 2 if the iPad stays cool. |
+| `thumbnailMaxPixel` | 1800 | Decode size. Smaller is faster and a rougher sharpness number. |
+| `t1MaxYawDegrees` | 18 | How far off-axis a face can be and still be T1. |
+| `t1MinFaceSharpness` | 0.42 | Vision face quality required for T1 (0–1). |
+| `t1MinFaceArea` | 0.01 | Minimum face area as a fraction of the frame for T1. |
+| `usableFaceMinArea` | 0.006 | Below this, a face is “tiny” and the frame can still be T3. |
+| `t3MinSharpestTile` | 400 | Blur line, in Laplacian variance. Set this from your CSV. |
+| `t3MinSubjectBackgroundRatio` | 0.85 | Below this, with a sharp background, the frame is FocusMiss. |
+| `t3MinBrightness` / `t3MaxBrightness` | 0.16 / 0.86 | Exposure window for the whole frame. |
+| `nearMissMinCloseness` | 70 | How close a miss has to be to land in NearMiss. |
+
+## Training the grade
+
+**Train** asks for two folders you already sorted by hand: keepers and rejects (your Philadelphia sets work). RaceCull computes the same 14 features, holds out 20% of each set, and fits a logistic regression on the iPad. No network and no extra machine-learning library.
+
+It shows holdout accuracy and writes `racecull-model.json` next to the config in Files. The Run screen then says it is using trained weights. **Reset to built-in weights** deletes that file. You need at least 8 keepers and 8 rejects.
+
+Tiers still follow the thresholds. Training only replaces the 0–100 grade.
+
+## Install it without a Mac
+
+This is the same browser-build path as Loop: GitHub Actions on a Mac runner, fastlane, and match. Certificates stay in your existing private `Match-Secrets` repository. You do not create a second one.
+
+The bundle id is `com.<TEAMID>.RaceCull`. `TEAMID` is your 10-character Apple team id, the same value Loop uses.
+
+### 1. Add the repository secrets
+
+On GitHub, open this repository → **Settings → Secrets and variables → Actions → New repository secret**. Create these six. Copy the values from your Loop repository secrets. The names have to match exactly:
+
+| Secret | What it is |
+| --- | --- |
+| `TEAMID` | 10-character Apple Developer team id. |
+| `FASTLANE_ISSUER_ID` | App Store Connect API issuer id. |
+| `FASTLANE_KEY_ID` | App Store Connect API key id. |
+| `FASTLANE_KEY` | The whole `.p8` file, including the BEGIN and END lines. |
+| `GH_PAT` | GitHub personal access token with the **repo** and **workflow** scopes, able to read your private `Match-Secrets` repo. |
+| `MATCH_PASSWORD` | The password that decrypts `Match-Secrets`. The same one Loop uses. |
+
+Do not put these values in the repository files.
+
+### 2. Run the workflows in this order
+
+On the repository **Actions** tab, run them with **Run workflow**. Wait for each one to finish green before the next.
+
+1. **1. Validate Secrets** — checks the token, the Apple key, and that `Match-Secrets` decrypts.
+2. **2. Add Identifiers** — creates the bundle id and the RaceCull app in App Store Connect if they are not there yet.
+3. **3. Create Certificates** — adds a RaceCull App Store profile to `Match-Secrets`. It reuses the distribution certificate Loop already has.
+4. **4. Build RaceCull** — archives the app and uploads it to TestFlight. Later builds are just this workflow. It checks the certificate first.
+
+The runners are GitHub’s standard `macos-latest` (the Apple steps) and `ubuntu-latest` (the token check). You do not need a Mac, Xcode, or a local fastlane install.
+
+If step 2 fails because the name “RaceCull” is already taken on the App Store, create the app yourself in [App Store Connect](https://appstoreconnect.apple.com): any available name, bundle id `com.<TEAMID>.RaceCull`, SKU `racecull` plus your team id. Then run step 2 again (it will see the app) and continue with step 3.
+
+### 3. Install from TestFlight
+
+When the build finishes processing, open TestFlight on the iPad and install RaceCull. The upload is for internal testing, so the Apple ID on the iPad needs to be a user on your developer team. The first processing wait is on Apple’s side, after the GitHub job has already gone green.
+
+There is a separate **Tests** workflow. It runs the Swift package tests on Linux. It does not need the Apple secrets and it does not build the iPad app.
+
+### Certificate renewal
+
+`Match-Secrets` holds one distribution certificate shared with Loop. Workflow 3 does not revoke it.
+
+Renewal runs only if the certificate is missing or expired **and** you have set the repository variable `ENABLE_NUKE_CERTS` to `true` (Settings → Secrets and variables → Actions → Variables). That revoke affects Loop too. After it happens, run Loop’s **Create Certificates** workflow before you build Loop again. Builds already in TestFlight keep working.
+
+## What’s in the repo
+
+- `Sources/RaceCullCore` — scoring, tiers, grade, manifest, CSV, summary, and logistic regression. Vision is behind `FaceDetecting`. The package does not import Vision.
+- `Tests/RaceCullCoreTests` — unit tests for those rules. `swift test` runs them.
+- `App/` — the iPad app: Run, Train, and Thresholds. The Xcode project links the local package.
+- `Config/racecull-config.default.json` — the built-in thresholds.
+- `fastlane/` and `.github/workflows/` — the browser build.
+
+The iPad app itself was not compiled in this repository’s Linux environment. The package tests were.
