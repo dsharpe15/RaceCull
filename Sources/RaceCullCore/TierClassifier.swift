@@ -67,8 +67,10 @@ public enum TierClassifier {
             )
         }
 
-        // T2 is a sharp face that is not looking: profile, eyes down, sunglasses.
-        if usable && !looking
+        // T2 is any usable face that clears the T2 bar. Looking at the camera is
+        // not required: a runner who misses one T1 gate (size, sharpness, or
+        // exposure) lands here instead of falling through to Reject.
+        if usable
             && features.faceSharpness >= config.t2MinFaceSharpness
             && features.faceSize >= config.t2MinFaceArea
             && features.faceExposure >= config.t2MinFaceExposure {
@@ -82,8 +84,23 @@ public enum TierClassifier {
             )
         }
 
+        // No visible face or head is never a keeper, and it is not a near-miss.
+        if !features.faceFound {
+            return TierOutcome(
+                tier: .reject,
+                primaryReason: .empty,
+                secondaryReasons: [],
+                closenessToT3: closeness,
+                exposureDirection: direction,
+                notes: features.notes
+            )
+        }
+
         let failed = gates.filter { $0.closeness < 0.999 }
-        if !usable && failed.isEmpty {
+        // T3 needs a visible, uncut, unblocked face. It can be smaller than T2.
+        if features.faceFound && !features.edgeCutOrBlocked
+            && features.faceSharpness >= config.t3MinFaceSharpness
+            && failed.isEmpty {
             return TierOutcome(
                 tier: .t3,
                 primaryReason: nil,
@@ -130,7 +147,12 @@ public enum TierClassifier {
     }
 
     private static func t3Gates(_ features: PhotoFeatures, config: CullConfig) -> [Gate] {
-        let sharp = closenessHigh(features.sharpestTile, minimum: config.t3MinSharpestTile)
+        var sharp = closenessHigh(features.sharpestTile, minimum: config.t3MinSharpestTile)
+        // A blurry face against a sharp sign or curb must fail blur even when a tile is sharp.
+        if features.faceFound {
+            let face = closenessHigh(features.faceSharpness, minimum: config.t3MinFaceSharpness)
+            sharp = min(sharp, face)
+        }
         let ratio: Double
         if features.backgroundSharpness < config.focusMissMinBackground {
             ratio = 1

@@ -75,16 +75,16 @@ A dry run writes the same logs and does not copy. A later real run on the same c
 Each photo is decoded once, down to a long edge of about 1800 pixels (ImageIO thumbnail, not the full 24 megapixel bitmap), scored once, and then the rules run in order. The first tier it qualifies for wins.
 
 1. **T1** — a usable face, sharp, decent size, decent exposure, both eyes open, and yaw/roll inside the frontal limits (looking at the camera).
-2. **T2** — a usable face that is sharp enough, but not looking: profile, eyes down, or sunglasses.
-3. **T3** — no usable face, and the frame itself is sharp, reasonably exposed, and not a misfire. Hats, runners turned away, groups, tiny background faces, and faces cut by the edge land here when the frame is sharp.
+2. **T2** — a usable face that meets the T2 sharpness, size, and exposure bars. Profiles, eyes down, and sunglasses land here, and so does a runner looking at the camera who missed one T1 gate.
+3. **T3** — a visible face or head that is not cut off and not blocked, at least `t3MinFaceSharpness`, on a frame that is sharp, sharper than the background, reasonably exposed, and not a misfire. A distant runner can land here when the face is smaller than T2. A frame with no face does not.
 4. **Reject** — everything else. Nothing on the card is deleted.
-   - **Empty** — flat, black, or white frame (misfire).
+   - **Empty** — no face was found, or a flat, black, or white frame (misfire). A no-face shot is not filed as NearMiss.
    - **Exposure** — too dark or too bright, or too much clipped shadow or highlight. The CSV says under, over, or both.
-   - **FocusMiss** — the background is sharp and the subject is softer. Focus landed on the crowd.
-   - **Blur** — nothing in the frame is sharp.
+   - **FocusMiss** — the background is sharp and the subject is softer. Focus landed on the crowd. The subject region has to be sharper than the background (`t3MinSubjectBackgroundRatio`, default 1.10).
+   - **Blur** — the frame or the face is soft. A blurry face does not pass because a sign or curb behind the runner is sharp.
    - **NearMiss** — it missed T3, but the worst failing gate is still within `nearMissMinCloseness` (default 70). Worth a look.
 
-A face is “usable” when Vision finds it, it is larger than `usableFaceMinArea`, and it is not cut off by the frame edge or missing its landmarks. Tiny faces and edge-cut faces are not T1 or T2.
+A face is “usable” when Vision finds it, it is larger than `usableFaceMinArea`, and it is not cut off by the frame edge or missing its landmarks. Tiny faces and edge-cut faces are not T1 or T2. A tiny face that is still visible and sharp can be T3, and the subject/background ratio is measured on that face. An edge-cut or blocked face is not T3. A frame with no face is Empty.
 
 The 0–100 grade is separate from the folder. With no training it uses hand-set weights. After Train, it uses the saved logistic-regression weights. Changing the grade does not change which folder a photo is copied into. The thresholds do that.
 
@@ -129,9 +129,10 @@ Values worth touching after you have a CSV:
 | `t1MaxYawDegrees` | 18 | How far off-axis a face can be and still be T1. |
 | `t1MinFaceSharpness` | 0.42 | Vision face quality required for T1 (0–1). |
 | `t1MinFaceArea` | 0.01 | Minimum face area as a fraction of the frame for T1. |
-| `usableFaceMinArea` | 0.006 | Below this, a face is “tiny” and the frame can still be T3. |
+| `usableFaceMinArea` | 0.006 | Below this, a face is too small for T1 and T2. A sharp visible one can still be T3. |
 | `t3MinSharpestTile` | 400 | Blur line, in Laplacian variance. Set this from your CSV. |
-| `t3MinSubjectBackgroundRatio` | 0.85 | Below this, with a sharp background, the frame is FocusMiss. |
+| `t3MinFaceSharpness` | 0.22 | A visible face softer than this is Blur, even when the background is sharp. |
+| `t3MinSubjectBackgroundRatio` | 1.10 | The subject has to be sharper than the background. Below this, with a sharp background, the frame is FocusMiss. |
 | `t3MinBrightness` / `t3MaxBrightness` | 0.16 / 0.86 | Exposure window for the whole frame. |
 | `nearMissMinCloseness` | 70 | How close a miss has to be to land in NearMiss. |
 

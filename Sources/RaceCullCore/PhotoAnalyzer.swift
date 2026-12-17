@@ -13,8 +13,10 @@ public enum PhotoAnalyzer {
         let blocked = primary.map(isBlocked) ?? false
         let tiny = (faceBox?.area ?? 0) < config.usableFaceMinArea
 
+        // Measure the runner even when the face is too small for T1/T2.
+        // The central band is only the fallback when the face is missing or cut off.
         let subject: SubjectMask
-        if let faceBox, !tiny, !edgeCut {
+        if let faceBox, !edgeCut {
             subject = .rectangle(faceBox.expanded(by: 1.7).clampedToUnitSquare())
         } else {
             subject = .centralBand

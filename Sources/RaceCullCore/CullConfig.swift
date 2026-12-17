@@ -30,6 +30,8 @@ public struct CullConfig: Codable, Equatable, Sendable {
     public var t2MinFaceExposure: Double
 
     public var t3MinSharpestTile: Double
+    /// Face sharpness (0...1) required for T3. A softer face is blur, even against a sharp background.
+    public var t3MinFaceSharpness: Double
     public var t3MinSubjectBackgroundRatio: Double
     public var t3MinBrightness: Double
     public var t3MaxBrightness: Double
@@ -67,7 +69,8 @@ public struct CullConfig: Codable, Equatable, Sendable {
         t2MinFaceArea: Double = 0.006,
         t2MinFaceExposure: Double = 0.45,
         t3MinSharpestTile: Double = 400,
-        t3MinSubjectBackgroundRatio: Double = 0.85,
+        t3MinFaceSharpness: Double = 0.22,
+        t3MinSubjectBackgroundRatio: Double = 1.10,
         t3MinBrightness: Double = 0.16,
         t3MaxBrightness: Double = 0.86,
         t3MaxHighlightClip: Double = 0.10,
@@ -100,6 +103,7 @@ public struct CullConfig: Codable, Equatable, Sendable {
         self.t2MinFaceArea = t2MinFaceArea
         self.t2MinFaceExposure = t2MinFaceExposure
         self.t3MinSharpestTile = t3MinSharpestTile
+        self.t3MinFaceSharpness = t3MinFaceSharpness
         self.t3MinSubjectBackgroundRatio = t3MinSubjectBackgroundRatio
         self.t3MinBrightness = t3MinBrightness
         self.t3MaxBrightness = t3MaxBrightness
@@ -139,6 +143,7 @@ public struct CullConfig: Codable, Equatable, Sendable {
         t2MinFaceArea = try container.decodeIfPresent(Double.self, forKey: .t2MinFaceArea) ?? fallback.t2MinFaceArea
         t2MinFaceExposure = try container.decodeIfPresent(Double.self, forKey: .t2MinFaceExposure) ?? fallback.t2MinFaceExposure
         t3MinSharpestTile = try container.decodeIfPresent(Double.self, forKey: .t3MinSharpestTile) ?? fallback.t3MinSharpestTile
+        t3MinFaceSharpness = try container.decodeIfPresent(Double.self, forKey: .t3MinFaceSharpness) ?? fallback.t3MinFaceSharpness
         t3MinSubjectBackgroundRatio = try container.decodeIfPresent(Double.self, forKey: .t3MinSubjectBackgroundRatio) ?? fallback.t3MinSubjectBackgroundRatio
         t3MinBrightness = try container.decodeIfPresent(Double.self, forKey: .t3MinBrightness) ?? fallback.t3MinBrightness
         t3MaxBrightness = try container.decodeIfPresent(Double.self, forKey: .t3MaxBrightness) ?? fallback.t3MaxBrightness
@@ -202,6 +207,7 @@ public struct CullConfig: Codable, Equatable, Sendable {
         try container.encode(t2MinFaceArea, forKey: .t2MinFaceArea)
         try container.encode(t2MinFaceExposure, forKey: .t2MinFaceExposure)
         try container.encode(t3MinSharpestTile, forKey: .t3MinSharpestTile)
+        try container.encode(t3MinFaceSharpness, forKey: .t3MinFaceSharpness)
         try container.encode(t3MinSubjectBackgroundRatio, forKey: .t3MinSubjectBackgroundRatio)
         try container.encode(t3MinBrightness, forKey: .t3MinBrightness)
         try container.encode(t3MaxBrightness, forKey: .t3MaxBrightness)
@@ -237,6 +243,7 @@ public struct CullConfig: Codable, Equatable, Sendable {
         case t2MinFaceArea
         case t2MinFaceExposure
         case t3MinSharpestTile
+        case t3MinFaceSharpness
         case t3MinSubjectBackgroundRatio
         case t3MinBrightness
         case t3MaxBrightness
