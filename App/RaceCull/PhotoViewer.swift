@@ -126,9 +126,15 @@ struct PhotoViewer: View {
                 barButton("Move", color: Theme.text, disabled: current == nil) {
                     movePicker.toggle()
                 }
-                barButton("Reject", color: Theme.bad, disabled: bucket == .rejects) {
-                    guard let current else { return }
-                    send(current, to: .rejects)
+                if bucket == .rejects {
+                    deleteButton(disabled: current == nil) {
+                        deleteCurrent()
+                    }
+                } else {
+                    barButton("Reject", color: Theme.bad, disabled: false) {
+                        guard let current else { return }
+                        send(current, to: .rejects)
+                    }
                 }
             }
         }
@@ -153,6 +159,25 @@ struct PhotoViewer: View {
         .disabled(destination == bucket)
         .opacity(destination == bucket ? 0.35 : 1)
         .accessibilityLabel("Move to \(destination.title)")
+    }
+
+    private func deleteButton(disabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: "trash.fill")
+                    .font(.system(size: 22, weight: .bold))
+                Text("Delete")
+            }
+            .font(.system(size: 24, weight: .bold, design: .rounded))
+            .frame(maxWidth: .infinity, minHeight: 68)
+            .background(Theme.destructive.opacity(disabled ? 0.45 : 1))
+            .foregroundStyle(.white)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .accessibilityLabel("Delete")
+        .accessibilityHint("Deletes this copied photo from the iPad")
     }
 
     private func barButton(_ title: String, color: Color, disabled: Bool, action: @escaping () -> Void) -> some View {
@@ -187,6 +212,21 @@ struct PhotoViewer: View {
         } else {
             index = min(position, updated.count - 1)
         }
+        movePicker = false
+    }
+
+    private func deleteCurrent() {
+        guard let current else { return }
+        let position = index
+        let id = current.id
+        model.deleteCopiedReject(current)
+        let updated = model.reviewByBucket[bucket] ?? []
+        guard !updated.contains(where: { $0.id == id }) else { return }
+        guard let next = ReviewCatalog.indexAfterRemoval(position: position, remainingCount: updated.count) else {
+            model.closeViewer()
+            return
+        }
+        index = next
         movePicker = false
     }
 }
@@ -253,11 +293,15 @@ private final class PhotoPagerController: UIViewController, UIScrollViewDelegate
         let urlsChanged = urls != self.urls
         let clamped = urls.isEmpty ? 0 : min(max(0, index), urls.count - 1)
         if urlsChanged {
-            self.urls = urls
-            pages.values.forEach { $0.removeFromSuperview() }
-            pages.removeAll()
-            self.index = clamped
-            pendingOffset = true
+            if let removed = removedIndex(from: self.urls, to: urls), !userDragging {
+                adoptRemoval(at: removed, urls: urls, index: clamped)
+            } else {
+                self.urls = urls
+                pages.values.forEach { $0.removeFromSuperview() }
+                pages.removeAll()
+                self.index = clamped
+                pendingOffset = true
+            }
         } else if clamped != self.index, !userDragging {
             self.index = clamped
             pendingOffset = true
@@ -266,6 +310,29 @@ private final class PhotoPagerController: UIViewController, UIScrollViewDelegate
         if scroll.bounds.width > 1 {
             layoutPages()
         }
+    }
+
+    private func removedIndex(from old: [URL], to new: [URL]) -> Int? {
+        guard new.count + 1 == old.count else { return nil }
+        for candidate in old.indices {
+            var copy = old
+            copy.remove(at: candidate)
+            if copy == new { return candidate }
+        }
+        return nil
+    }
+
+    /// Drops one page and keeps the already-decoded neighbors, so the next photo is on screen without a blank frame.
+    private func adoptRemoval(at removed: Int, urls: [URL], index: Int) {
+        pages[removed]?.removeFromSuperview()
+        var shifted: [Int: ZoomScrollView] = [:]
+        for (key, page) in pages where key != removed {
+            shifted[key > removed ? key - 1 : key] = page
+        }
+        pages = shifted
+        self.urls = urls
+        self.index = index
+        pendingOffset = true
     }
 
     private func layoutPages() {
