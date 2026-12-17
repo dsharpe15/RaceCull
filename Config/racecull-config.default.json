@@ -26,8 +26,9 @@
   "t3MaxMisfire" : 0.5,
   "t3MaxShadowClip" : 0.15,
   "t3MinBrightness" : 0.16,
+  "t3MinFaceSharpness" : 0.22,
   "t3MinSharpestTile" : 400,
-  "t3MinSubjectBackgroundRatio" : 0.85,
+  "t3MinSubjectBackgroundRatio" : 1.1,
   "thumbnailMaxPixel" : 1800,
   "usableFaceMinArea" : 0.006,
   "version" : 1

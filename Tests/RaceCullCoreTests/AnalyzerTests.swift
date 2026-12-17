@@ -21,9 +21,13 @@ final class AnalyzerTests: XCTestCase {
                 pixels[y * width + x] = UInt8(40 + (140 * x / (width - 1)))
             }
         }
+        let face = FaceObservation(
+            boundingBox: NormRect(x: 0.35, y: 0.30, width: 0.20, height: 0.30),
+            captureQuality: 0.05
+        )
         let features = PhotoAnalyzer.analyze(
             image: GrayImage(width: width, height: height, pixels: pixels),
-            faces: [],
+            faces: [face],
             config: .default
         )
         XCTAssertLessThan(features.misfireEmpty, 0.5)
@@ -32,17 +36,25 @@ final class AnalyzerTests: XCTestCase {
         XCTAssertEqual(decision.primaryReason, .blur)
     }
 
-    func testCheckerboardWithNoFaceIsT3() {
+    func testCheckerboardWithNoFaceIsEmpty() {
         let image = checkerboard(width: 96, height: 72, cell: 3)
         let features = PhotoAnalyzer.analyze(image: image, faces: [], config: .default)
+        XCTAssertFalse(features.faceFound)
         XCTAssertGreaterThan(features.sharpestTile, CullConfig.default.t3MinSharpestTile)
         let decision = CullPipeline.decide(features: features, config: .default, model: .builtIn)
-        XCTAssertEqual(decision.tier, .t3, "sharpest \(features.sharpestTile) ratio \(features.subjectBackgroundRatio) brightness \(features.meanBrightness) clip \(features.highlightClip)/\(features.shadowClip) misfire \(features.misfireEmpty)")
+        XCTAssertEqual(decision.tier, .reject)
+        XCTAssertEqual(decision.primaryReason, .empty, "sharpest \(features.sharpestTile) ratio \(features.subjectBackgroundRatio) brightness \(features.meanBrightness) clip \(features.highlightClip)/\(features.shadowClip) misfire \(features.misfireEmpty)")
+        XCTAssertNotEqual(decision.tier, .t3)
+        XCTAssertNotEqual(decision.primaryReason, .nearMiss)
     }
 
     func testSharpBorderAndFlatCenterIsFocusMiss() {
         let image = sharpBorderFlatCenter()
-        let features = PhotoAnalyzer.analyze(image: image, faces: [], config: .default)
+        let face = FaceObservation(
+            boundingBox: NormRect(x: 0.42, y: 0.40, width: 0.08, height: 0.10),
+            captureQuality: 0.60
+        )
+        let features = PhotoAnalyzer.analyze(image: image, faces: [face], config: .default)
         let decision = CullPipeline.decide(features: features, config: .default, model: .builtIn)
         XCTAssertEqual(
             decision.primaryReason,
@@ -88,6 +100,51 @@ final class AnalyzerTests: XCTestCase {
         XCTAssertEqual(features.faceSize, 0.16, accuracy: 0.0001)
     }
 
+    func testTinyFaceMeasuresSubjectOnTheRunner() {
+        let image = sharpFrameWithFlatCorner()
+        let box = NormRect(x: 0.05, y: 0.05, width: 0.04, height: 0.04)
+        let face = FaceObservation(boundingBox: box, captureQuality: 0.40)
+        let config = CullConfig.default
+        let features = PhotoAnalyzer.analyze(image: image, faces: [face], config: config)
+        XCTAssertTrue(features.faceFound)
+        XCTAssertLessThan(features.faceSize, config.usableFaceMinArea)
+        XCTAssertFalse(features.edgeCut)
+        XCTAssertTrue(features.notes.contains("tiny_face"))
+
+        let onRunner = Sharpness.measure(
+            image: image,
+            columns: config.gridColumns,
+            rows: config.gridRows,
+            subject: .rectangle(box.expanded(by: 1.7).clampedToUnitSquare())
+        )
+        let central = Sharpness.measure(
+            image: image,
+            columns: config.gridColumns,
+            rows: config.gridRows,
+            subject: .centralBand
+        )
+        XCTAssertEqual(features.subjectBackgroundRatio, onRunner.ratio, accuracy: 0.0001)
+        XCTAssertLessThan(features.subjectBackgroundRatio, 1.10)
+        XCTAssertGreaterThan(central.ratio, features.subjectBackgroundRatio)
+        XCTAssertGreaterThan(central.ratio, 1.10)
+    }
+
+    func testEdgeCutFaceStillUsesTheCentralBand() {
+        let image = sharpFrameWithFlatCorner()
+        let box = NormRect(x: 0.0, y: 0.05, width: 0.04, height: 0.04)
+        let face = FaceObservation(boundingBox: box, captureQuality: 0.40)
+        let config = CullConfig.default
+        let features = PhotoAnalyzer.analyze(image: image, faces: [face], config: config)
+        XCTAssertTrue(features.edgeCut)
+        let central = Sharpness.measure(
+            image: image,
+            columns: config.gridColumns,
+            rows: config.gridRows,
+            subject: .centralBand
+        )
+        XCTAssertEqual(features.subjectBackgroundRatio, central.ratio, accuracy: 0.0001)
+    }
+
     func testEdgeTouchingBoxIsFlagged() {
         let rect = NormRect(x: 0.0, y: 0.2, width: 0.3, height: 0.3)
         XCTAssertTrue(PhotoAnalyzer.isEdgeCut(rect, margin: 0.012))
@@ -101,6 +158,30 @@ final class AnalyzerTests: XCTestCase {
             for x in 0..<width {
                 let on = ((x / cell) + (y / cell)) % 2 == 0
                 pixels[y * width + x] = on ? 200 : 40
+            }
+        }
+        return GrayImage(width: width, height: height, pixels: pixels)
+    }
+
+    /// Sharp central band, softer outer tiles, and a flat tile (0, 0) where a distant runner sits.
+    private func sharpFrameWithFlatCorner() -> GrayImage {
+        let width = 80
+        let height = 60
+        let columns = 8
+        let rows = 6
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        for y in 0..<height {
+            for x in 0..<width {
+                let tx = min(columns - 1, x * columns / width)
+                let ty = min(rows - 1, y * rows / height)
+                if tx == 0 && ty == 0 {
+                    pixels[y * width + x] = 140
+                } else if tx >= 2 && tx < 6 && ty >= 1 && ty < 5 {
+                    let on = ((x / 2) + (y / 2)) % 2 == 0
+                    pixels[y * width + x] = on ? 220 : 20
+                } else {
+                    pixels[y * width + x] = UInt8(80 + (x % 20))
+                }
             }
         }
         return GrayImage(width: width, height: height, pixels: pixels)

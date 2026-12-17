@@ -167,6 +167,8 @@ final class LogsAndLearningTests: XCTestCase {
         XCTAssertEqual(merged.t3MinSharpestTile, 250)
         XCTAssertEqual(merged.maxConcurrent, 2)
         XCTAssertEqual(merged.t1MaxYawDegrees, CullConfig.default.t1MaxYawDegrees)
+        XCTAssertEqual(merged.t3MinFaceSharpness, 0.22)
+        XCTAssertEqual(merged.t3MinSubjectBackgroundRatio, 1.10)
         let clamped = try CullConfig.load(from: Data("{\"maxConcurrent\":0,\"thumbnailMaxPixel\":10}".utf8))
         XCTAssertEqual(clamped.maxConcurrent, 1)
         XCTAssertEqual(clamped.thumbnailMaxPixel, 256)

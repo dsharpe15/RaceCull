@@ -80,20 +80,21 @@ final class ConfigEditor: ObservableObject {
             Field(key: "gridRows", title: "Sharpness rows", help: "Grid used for the Laplacian tiles.", integer: true)
         ]),
         Section(title: "Face", fields: [
-            Field(key: "usableFaceMinArea", title: "Smallest usable face", help: "Fraction of the frame. Smaller faces are treated as background and can still make T3.", integer: false),
+            Field(key: "usableFaceMinArea", title: "Smallest usable face", help: "Fraction of the frame. Below this, a face is too small for T1 and T2. A sharp one can still make T3.", integer: false),
             Field(key: "t1MinFaceArea", title: "T1 minimum face size", help: "Fraction of the frame. T1 needs a face this large.", integer: false),
             Field(key: "t1MinFaceSharpness", title: "T1 face sharpness", help: "0 to 1. Vision capture quality, or face-crop sharpness when quality is missing.", integer: false),
             Field(key: "t1MinFaceExposure", title: "T1 face exposure", help: "0 to 1. How close the face brightness is to a usable midtone.", integer: false),
             Field(key: "t1MaxYawDegrees", title: "T1 max yaw", help: "Degrees off the camera. Past this, a sharp face is T2.", integer: false),
             Field(key: "t1MaxRollDegrees", title: "T1 max roll", help: "Degrees of head tilt.", integer: false),
-            Field(key: "t2MinFaceSharpness", title: "T2 face sharpness", help: "A face that is not looking still needs to be this sharp.", integer: false),
+            Field(key: "t2MinFaceSharpness", title: "T2 face sharpness", help: "A usable face that misses T1 still needs to be this sharp, looking at the camera or not.", integer: false),
             Field(key: "t2MinFaceArea", title: "T2 minimum face size", help: "Fraction of the frame.", integer: false),
             Field(key: "t2MinFaceExposure", title: "T2 face exposure", help: "0 to 1.", integer: false),
             Field(key: "eyeMinAspect", title: "Open-eye aspect", help: "Eye height divided by width. Below this counts as closed, down, or sunglasses.", integer: false),
-            Field(key: "edgeMargin", title: "Edge margin", help: "A face this close to the frame edge is edge-cut and can fall through to T3.", integer: false)
+            Field(key: "edgeMargin", title: "Edge margin", help: "A face this close to the frame edge is edge-cut and is not T1, T2, or T3.", integer: false)
         ]),
         Section(title: "Sharpness and exposure", fields: [
             Field(key: "t3MinSharpestTile", title: "T3 minimum sharpness", help: "Laplacian variance of the sharpest tile. This is the main blur gate. Read sharpest_tile in the CSV and set this from real photos.", integer: false),
+            Field(key: "t3MinFaceSharpness", title: "T3 face sharpness", help: "0 to 1. A visible face softer than this is blur, even when a sign or curb behind the runner is sharp.", integer: false),
             Field(key: "sharpSaturation", title: "Sharpness score ceiling", help: "Variance that counts as 1.0 in the grade. Does not change tiers.", integer: false),
             Field(key: "t3MinSubjectBackgroundRatio", title: "Subject / background", help: "Below this, with a sharp background, the photo is a focus miss.", integer: false),
             Field(key: "focusMissMinBackground", title: "Focus-miss background", help: "Background variance below this is just blur, not focus on the crowd.", integer: false),
