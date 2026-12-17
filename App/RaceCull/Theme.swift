@@ -1,0 +1,52 @@
+import SwiftUI
+
+enum Theme {
+    static let background = Color.black
+    static let card = Color(white: 0.12)
+    static let text = Color.white
+    static let secondary = Color(white: 0.78)
+    static let t1 = Color(red: 0.55, green: 1.0, blue: 0.72)
+    static let t2 = Color(red: 1.0, green: 0.88, blue: 0.35)
+    static let t3 = Color(red: 0.55, green: 0.82, blue: 1.0)
+    static let bad = Color(red: 1.0, green: 0.55, blue: 0.48)
+}
+
+struct BigButton: View {
+    var title: String
+    var filled: Bool = true
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: filled ? 34 : 22, weight: .bold, design: .rounded))
+                .frame(maxWidth: .infinity, minHeight: filled ? 88 : 64)
+                .background(filled ? Color.white : Theme.card)
+                .foregroundStyle(filled ? Color.black : Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct CountTile: View {
+    var title: String
+    var value: Int
+    var color: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 18, weight: .semibold, design: .rounded))
+                .foregroundStyle(color)
+            Text("\(value)")
+                .font(.system(size: 40, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(Theme.text)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}

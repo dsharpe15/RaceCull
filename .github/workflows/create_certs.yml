@@ -1,0 +1,92 @@
+# Step 3. Adds an App Store provisioning profile for RaceCull to the existing Match-Secrets repo.
+# It reuses the distribution certificate Loop already created. It does not revoke that certificate
+# unless the repo variable ENABLE_NUKE_CERTS is true AND the certificate is missing or expired.
+name: 3. Create Certificates
+run-name: Create Certificates (${{ github.ref_name }})
+on: [workflow_call, workflow_dispatch]
+
+env:
+  TEAMID: ${{ secrets.TEAMID }}
+  GH_PAT: ${{ secrets.GH_PAT }}
+  GH_TOKEN: ${{ secrets.GH_PAT }}
+  MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+  FASTLANE_KEY_ID: ${{ secrets.FASTLANE_KEY_ID }}
+  FASTLANE_ISSUER_ID: ${{ secrets.FASTLANE_ISSUER_ID }}
+  FASTLANE_KEY: ${{ secrets.FASTLANE_KEY }}
+  FASTLANE_SKIP_UPDATE_CHECK: true
+  FASTLANE_HIDE_CHANGELOG: true
+
+jobs:
+  validate:
+    name: Validate
+    uses: ./.github/workflows/validate_secrets.yml
+    secrets: inherit
+
+  create_certs:
+    name: Certificates
+    needs: validate
+    runs-on: macos-latest
+    outputs:
+      new_certificate_needed: ${{ steps.set_output.outputs.new_certificate_needed }}
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v5
+
+      - name: Install Project Dependencies
+        run: bundle install
+
+      - name: Sync clock
+        run: sudo sntp -sS time.windows.com || true
+
+      - name: Create or update the RaceCull App Store profile
+        id: certs
+        run: |
+          if bundle exec fastlane certs; then
+            echo "certs_failed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "certs_failed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check the distribution certificate
+        run: bundle exec fastlane check_and_renew_certificates
+
+      - name: Decide whether a new certificate is required
+        id: set_output
+        run: |
+          CERT_STATUS_FILE="${{ github.workspace }}/fastlane/new_certificate_needed.txt"
+          ENABLE_NUKE_CERTS=$(echo "${{ vars.ENABLE_NUKE_CERTS }}" | tr '[:upper:]' '[:lower:]')
+          if [ -f "$CERT_STATUS_FILE" ]; then
+            CERT_STATUS=$(tr -d '\n\r' < "$CERT_STATUS_FILE")
+          else
+            CERT_STATUS=false
+          fi
+          echo "new_certificate_needed=$CERT_STATUS" >> "$GITHUB_OUTPUT"
+          if [ "$CERT_STATUS" = "true" ] && [ "$ENABLE_NUKE_CERTS" != "true" ]; then
+            echo "::error::No valid distribution certificate. Automatic renewal is off because the repository variable ENABLE_NUKE_CERTS is not true. Turning it on revokes the certificate Loop uses too. After it runs, run Loop's Create Certificates workflow as well."
+            exit 1
+          fi
+          if [ "${{ steps.certs.outputs.certs_failed }}" = "true" ] && [ "$CERT_STATUS" != "true" ]; then
+            echo "::error::Fastlane Match could not install the RaceCull profile. The distribution certificate was left in place."
+            exit 1
+          fi
+
+  nuke_certs:
+    name: Nuke certificates
+    needs: [validate, create_certs]
+    runs-on: macos-latest
+    if: ${{ needs.create_certs.outputs.new_certificate_needed == 'true' && vars.ENABLE_NUKE_CERTS == 'true' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install dependencies
+        run: bundle install
+
+      - name: Revoke and recreate the distribution certificate
+        run: |
+          bundle exec fastlane nuke_certs
+          bundle exec fastlane certs
+      - name: Warn that Loop needs its certificates refreshed
+        if: success()
+        run: |
+          echo "::warning::The shared distribution certificate was revoked and recreated. Run Loop's Create Certificates workflow before the next Loop build. Existing TestFlight builds keep working."

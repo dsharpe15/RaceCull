@@ -1,0 +1,196 @@
+# RaceCull browser build. Same secrets and Match-Secrets repo as Loop.
+# Dave runs the GitHub Actions workflows. He does not run these lanes on a Mac.
+
+default_platform(:ios)
+
+TEAMID = ENV["TEAMID"]
+GH_PAT = ENV["GH_PAT"]
+GITHUB_WORKSPACE = ENV["GITHUB_WORKSPACE"] || Dir.pwd
+GITHUB_REPOSITORY_OWNER = ENV["GITHUB_REPOSITORY_OWNER"]
+FASTLANE_KEY_ID = ENV["FASTLANE_KEY_ID"]
+FASTLANE_ISSUER_ID = ENV["FASTLANE_ISSUER_ID"]
+FASTLANE_KEY = ENV["FASTLANE_KEY"]
+PROJECT = "#{GITHUB_WORKSPACE}/App/RaceCull.xcodeproj"
+APP_ID = "com.#{TEAMID}.RaceCull"
+
+def api_key
+  app_store_connect_api_key(
+    key_id: FASTLANE_KEY_ID,
+    issuer_id: FASTLANE_ISSUER_ID,
+    key_content: FASTLANE_KEY
+  )
+end
+
+def match_auth
+  Base64.strict_encode64("#{GITHUB_REPOSITORY_OWNER}:#{GH_PAT}")
+end
+
+platform :ios do
+  desc "Check the App Store Connect key and that Match-Secrets decrypts."
+  lane :validate_secrets do
+    setup_ci if ENV["CI"]
+    ENV["MATCH_READONLY"] = "true"
+    api_key
+    # The RaceCull app record may not exist yet. Listing apps only proves the key works.
+    Spaceship::ConnectAPI::App.all(limit: 1)
+    match(
+      type: "appstore",
+      readonly: true,
+      git_basic_authorization: match_auth,
+      app_identifier: []
+    )
+  end
+
+  desc "Create the RaceCull bundle id and the App Store Connect app, if they are missing."
+  lane :identifiers do
+    setup_ci if ENV["CI"]
+    api_key
+
+    existing_bundle = Spaceship::ConnectAPI::BundleId.find(APP_ID)
+    if existing_bundle
+      UI.success("Bundle id #{APP_ID} already exists.")
+    else
+      Spaceship::ConnectAPI::BundleId.create(
+        name: "RaceCull",
+        identifier: APP_ID,
+        platform: "IOS"
+      )
+      UI.success("Created bundle id #{APP_ID}.")
+    end
+
+    existing_app = Spaceship::ConnectAPI::App.find(APP_ID)
+    if existing_app
+      UI.success("App Store Connect already has #{APP_ID}.")
+    else
+      produce(
+        app_identifier: APP_ID,
+        app_name: "RaceCull",
+        language: "en-US",
+        app_version: "1.0",
+        sku: "racecull#{TEAMID}",
+        team_id: TEAMID,
+        skip_devcenter: true
+      )
+      UI.success("Created the App Store Connect app RaceCull.")
+    end
+  end
+
+  desc "Create or refresh the App Store profile for RaceCull. Reuses the distribution certificate already in Match-Secrets."
+  lane :certs do
+    setup_ci if ENV["CI"]
+    ENV["MATCH_READONLY"] = "false"
+    api_key
+    match(
+      type: "appstore",
+      force: false,
+      git_basic_authorization: match_auth,
+      app_identifier: [APP_ID]
+    )
+  end
+
+  desc "Revoke App Store distribution certs. This also breaks Loop until its Create Certificates workflow is run again."
+  lane :nuke_certs do
+    setup_ci if ENV["CI"]
+    ENV["MATCH_READONLY"] = "false"
+    api_key
+    match_nuke(
+      type: "appstore",
+      team_id: TEAMID,
+      skip_confirmation: true,
+      git_basic_authorization: match_auth
+    )
+  end
+
+  desc "Write whether the distribution certificate is missing or expired."
+  lane :check_and_renew_certificates do
+    setup_ci if ENV["CI"]
+    api_key
+    new_certificate_needed = false
+    certificates = Spaceship::ConnectAPI::Certificate.all
+    distribution = certificates.select { |cert| cert.certificate_type == "DISTRIBUTION" }
+    if distribution.empty?
+      UI.important("No distribution certificate found.")
+      new_certificate_needed = true
+    else
+      distribution.each do |cert|
+        expiration = Time.parse(cert.expiration_date.to_s)
+        if expiration < Time.now
+          UI.important("Distribution certificate #{cert.id} is expired.")
+          new_certificate_needed = true
+        else
+          UI.success("Distribution certificate #{cert.id} is valid until #{expiration}.")
+        end
+      end
+    end
+    file_path = File.join(GITHUB_WORKSPACE, "fastlane", "new_certificate_needed.txt")
+    File.write(file_path, new_certificate_needed ? "true" : "false")
+  end
+
+  desc "Sign and archive RaceCull."
+  lane :build_racecull do
+    setup_ci if ENV["CI"]
+    key = api_key
+
+    update_project_team(
+      path: PROJECT,
+      teamid: TEAMID
+    )
+
+    previous = latest_testflight_build_number(
+      app_identifier: APP_ID,
+      api_key: key,
+      initial_build_number: 0
+    )
+    current = previous + 1
+    increment_build_number(
+      xcodeproj: PROJECT,
+      build_number: current
+    )
+
+    match(
+      type: "appstore",
+      git_basic_authorization: match_auth,
+      app_identifier: [APP_ID]
+    )
+    mapping = Actions.lane_context[SharedValues::MATCH_PROVISIONING_PROFILE_MAPPING]
+    update_code_signing_settings(
+      use_automatic_signing: false,
+      path: PROJECT,
+      profile_name: mapping[APP_ID],
+      code_sign_identity: "Apple Distribution",
+      team_id: TEAMID,
+      targets: ["RaceCull"]
+    )
+
+    gym(
+      project: PROJECT,
+      scheme: "RaceCull",
+      configuration: "Release",
+      export_method: "app-store",
+      output_directory: "artifacts",
+      output_name: "RaceCull",
+      destination: "generic/platform=iOS",
+      clean: true,
+      buildlog_path: "buildlog",
+      export_options: {
+        signingStyle: "manual",
+        teamID: TEAMID,
+        provisioningProfiles: {
+          APP_ID => mapping[APP_ID]
+        }
+      }
+    )
+  end
+
+  desc "Upload the archive to TestFlight for internal testing."
+  lane :release do
+    key = api_key
+    upload_to_testflight(
+      api_key: key,
+      ipa: "artifacts/RaceCull.ipa",
+      skip_submission: true,
+      skip_waiting_for_build_processing: true,
+      distribute_external: false
+    )
+  end
+end

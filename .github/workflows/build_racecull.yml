@@ -1,0 +1,64 @@
+# Step 4. Builds RaceCull and uploads it to TestFlight.
+# First time: run workflows 1, 2, and 3, then this one.
+# Later: run this workflow. It checks the certificate before building.
+name: 4. Build RaceCull
+run-name: Build RaceCull (${{ github.ref_name }})
+on:
+  workflow_dispatch:
+
+env:
+  FASTLANE_SKIP_UPDATE_CHECK: true
+  FASTLANE_HIDE_CHANGELOG: true
+
+jobs:
+  check_certs:
+    name: Check certificates
+    uses: ./.github/workflows/create_certs.yml
+    secrets: inherit
+
+  build:
+    name: Build
+    needs: [check_certs]
+    runs-on: macos-latest
+    steps:
+      - name: Show Xcode
+        run: xcodebuild -version
+
+      - name: Checkout Repo
+        uses: actions/checkout@v5
+
+      - name: Install Project Dependencies
+        run: bundle install
+
+      - name: Sync clock
+        run: sudo sntp -sS time.windows.com || true
+
+      - name: Archive
+        run: bundle exec fastlane build_racecull
+        env:
+          TEAMID: ${{ secrets.TEAMID }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+          FASTLANE_KEY_ID: ${{ secrets.FASTLANE_KEY_ID }}
+          FASTLANE_ISSUER_ID: ${{ secrets.FASTLANE_ISSUER_ID }}
+          FASTLANE_KEY: ${{ secrets.FASTLANE_KEY }}
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+
+      - name: Upload to TestFlight
+        run: bundle exec fastlane release
+        env:
+          TEAMID: ${{ secrets.TEAMID }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+          FASTLANE_KEY_ID: ${{ secrets.FASTLANE_KEY_ID }}
+          FASTLANE_ISSUER_ID: ${{ secrets.FASTLANE_ISSUER_ID }}
+          FASTLANE_KEY: ${{ secrets.FASTLANE_KEY }}
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+
+      - name: Upload the archive and log
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: build-artifacts
+          if-no-files-found: ignore
+          path: |
+            artifacts
+            buildlog

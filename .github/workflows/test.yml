@@ -1,0 +1,25 @@
+# Unit tests for the scoring, tiers, manifest, and training. No Apple secrets and no iPad.
+name: Tests
+on:
+  push:
+  pull_request:
+
+jobs:
+  swift-test:
+    name: RaceCullCore
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Swift
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y binutils gnupg2 libc6-dev libcurl4 libedit2 libncurses6 libpython3.12 libsqlite3-0 libxml2 libz3-4 pkg-config tzdata unzip zlib1g
+          curl -fsSL -o /tmp/swift.tar.gz https://download.swift.org/swift-6.0.3-release/ubuntu2404/swift-6.0.3-RELEASE/swift-6.0.3-RELEASE-ubuntu24.04.tar.gz
+          sudo mkdir -p /opt/swift
+          sudo tar -xzf /tmp/swift.tar.gz -C /opt/swift --strip-components=1
+          echo /opt/swift/usr/bin >> "$GITHUB_PATH"
+
+      - name: Test
+        run: swift test
