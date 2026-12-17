@@ -256,6 +256,9 @@ extension Sharpness {
                 )
                 return kernel.withUnsafeBufferPointer { kernelBuffer in
                     guard let kernelBase = kernelBuffer.baseAddress else { return kvImageNullPointerArgument }
+                    // PlanarF takes a background color and flags. It has no divisor and no bias.
+                    // Bias is vImageConvolveWithBias_PlanarF. Edge-extend ignores the background color,
+                    // and the kernel already encodes center * -4, so a bias would change the Laplacian.
                     return vImageConvolve_PlanarF(
                         &sourceBuffer,
                         &destinationBuffer,
@@ -265,7 +268,6 @@ extension Sharpness {
                         kernelBase,
                         UInt32(3),
                         UInt32(3),
-                        Float(0),
                         Pixel_F(0),
                         vImage_Flags(kvImageEdgeExtend)
                     )
