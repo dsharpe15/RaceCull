@@ -38,6 +38,25 @@ public enum DestinationLayout {
         return ext.isEmpty ? "\(base)_\(suffix)" : "\(base)_\(suffix).\(ext)"
     }
 
+    /// Blank event name means flat `T1` / `T2` / `T3` / `Rejects` directly inside `destination`.
+    /// A typed name adds one subfolder so back-to-back races stay apart.
+    /// Whitespace-only input is blank. `sanitizeRaceName` still turns a blank string into a date;
+    /// call this when the field itself decides the layout.
+    public static func eventFolderName(_ raw: String, date: Date = Date(), timeZone: TimeZone = .current) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let sanitized = sanitizeRaceName(trimmed, date: date, timeZone: timeZone)
+        if sanitized.isEmpty { return nil }
+        return sanitized
+    }
+
+    public static func runFolder(in destination: URL, eventName: String, date: Date = Date(), timeZone: TimeZone = .current) -> URL {
+        guard let folder = eventFolderName(eventName, date: date, timeZone: timeZone) else {
+            return destination
+        }
+        return destination.appendingPathComponent(folder, isDirectory: true)
+    }
+
     public static func sanitizeRaceName(_ raw: String, date: Date = Date(), timeZone: TimeZone = .current) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let source = trimmed.isEmpty ? dayString(date, timeZone: timeZone) : trimmed

@@ -8,7 +8,7 @@
   "gridColumns" : 8,
   "gridRows" : 6,
   "highlightCutoff" : 0.98,
-  "maxConcurrent" : 1,
+  "maxConcurrent" : 3,
   "nearMissMinCloseness" : 70,
   "ratioSaturation" : 2,
   "shadowCutoff" : 0.02,

@@ -1,36 +1,39 @@
 # RaceCull
 
-CullMaster sorts marathon JPEGs on an iPad. You point it at a Sony a6400 card, it scores every frame once, and it **copies** the files into tier folders. The card is never modified. A copied reject can be deleted from the Rejects viewer; that removes only the iPad copy. The home screen and Files app show **CullMaster**. The Xcode target, bundle id (`com.<TEAMID>.RaceCull`), and the build workflows stay RaceCull.
+CullMaster sorts marathon JPEGs on an iPad. You point it at a Sony a6400 card, it scores every frame once, and it **copies** the files into tier folders. The card is never modified. A copied reject can be deleted from the Rejects viewer; that removes only the iPad copy. **Clear Rejects** and **Delete Production Copies** do the same for the whole active folder. The home screen and Files app show **CullMaster**. The Xcode target, bundle id (`com.<TEAMID>.RaceCull`), and the build workflows stay RaceCull.
 
 It is an iPad-only SwiftUI app (iPadOS 17 or later). Face measurements come from Apple’s Vision framework. The tier rules, logs, manifest, and the small on-device grade model live in the `RaceCullCore` Swift package so they can be tested without an iPad.
 
-Speed on a base 11-inch iPad, reading a card through a USB 2 hub, is **not known until you time a real run**. The summary file records seconds per photo. Start with one photo at a time (`maxConcurrent` is 1) so the iPad stays cooler in a backpack. Raise it to 2 in the thresholds screen if the iPad stays comfortable and you want the next read to overlap the current score.
+Each JPEG is read **once** off the card. The EXIF header and the scoring thumbnail come from that memory, and those same bytes are written into the tier folder. On iPad, sharpness uses Accelerate. The built-in default runs 3 photos at a time so the USB read overlaps scoring. The summary file still records seconds per photo. Lower `maxConcurrent` in Thresholds if the iPad gets hot in a backpack.
 
 ## What a run produces
 
-The default destination is in the app’s Documents folder, which the Files app shows as:
+The default destination is the app’s Documents folder, which the Files app shows as:
 
-`On My iPad → CullMaster → RaceCull → <race name or date>`
+`On My iPad → CullMaster`
 
-Example for a race named Philadelphia:
+Leave **Event / Race name** blank and the copies land directly in that folder:
 
 ```
-RaceCull/Philadelphia/
-  T1/
-  T2/
-  T3/
-  Rejects/
-    Blur/
-    Exposure/
-    FocusMiss/
-    Empty/
-    NearMiss/
-  logs/
-    cull-features.csv
-    cull-summary.txt
-    cull-manifest.jsonl
-    racecull-config.used.json
+T1/
+T2/
+T3/
+Rejects/
+  Blur/
+  Exposure/
+  FocusMiss/
+  Empty/
+  NearMiss/
+logs/
+  cull-features.csv
+  cull-summary.txt
+  cull-manifest.jsonl
+  racecull-config.used.json
 ```
+
+Type a name when back-to-back races should stay apart. `Philadelphia Marathon` becomes:
+
+`On My iPad → CullMaster → Philadelphia-Marathon → T1, T2, T3, Rejects, logs`
 
 `T1`, `T2`, and `T3` are the keepers. Rejects are filed by the main reason. A file that almost passed the last keeper test goes in `Rejects/NearMiss` so you can glance at it later. Exposure rejects are marked under, over, or both in the CSV and the summary.
 
@@ -74,7 +77,7 @@ Each photo is decoded once, down to a long edge of about 1800 pixels (ImageIO th
 1. **T1** — a usable face, sharp, decent size, decent exposure, both eyes open, and yaw/roll inside the frontal limits (looking at the camera).
 2. **T2** — a usable face that is sharp enough, but not looking: profile, eyes down, or sunglasses.
 3. **T3** — no usable face, and the frame itself is sharp, reasonably exposed, and not a misfire. Hats, runners turned away, groups, tiny background faces, and faces cut by the edge land here when the frame is sharp.
-4. **Reject** — everything else. Nothing is deleted.
+4. **Reject** — everything else. Nothing on the card is deleted.
    - **Empty** — flat, black, or white frame (misfire).
    - **Exposure** — too dark or too bright, or too much clipped shadow or highlight. The CSV says under, over, or both.
    - **FocusMiss** — the background is sharp and the subject is softer. Focus landed on the crowd.
@@ -90,7 +93,7 @@ Sharpness is the variance of a Laplacian over an 8×6 grid on the thumbnail. `sh
 ## Using it on race day
 
 1. Plug the card in through the hub. In CullMaster, tap **Pick card** and choose the card’s DCIM folder (or the folder of JPEGs). The bookmark is remembered if the app is killed while that card stays mounted. A new card needs a new pick; a6400 names are not unique.
-2. Leave the destination on the RaceCull folder, or pick another folder. Type a race name, or leave it blank and the folder is today’s date.
+2. Leave the destination on CullMaster, or pick another folder. Leave Event / Race name blank for flat T1, T2, T3, and Rejects. Type a name when that race should get its own folder.
 3. Optional: turn on **Dry run** to fill the CSV without copying, tune the thresholds, then run for real.
 4. Tap **Start**. The screen stays on while the run is going. Pause stops after the current photo. Start again to continue. Progress, tier counts, elapsed time, ETA, and photos per second stay on the Run screen.
 5. Guided Access and minimum brightness are fine. Pick the folders before you turn Guided Access on. The type is large and the background is black so it can still be read dimmed.
@@ -99,6 +102,13 @@ Sharpness is the variance of a Laplacian over an 8×6 grid on the thumbnail. `sh
 If the app is backgrounded or iOS kills it, the manifest is already flushed after each photo. Tap Start again. Photos already logged are skipped.
 
 A JPEG that cannot be decoded is copied into `Rejects/Empty` and logged, so you can see it. If the card disappears (several reads fail in a row), the run pauses and does not mark those files done.
+
+After a real run, or whenever that folder already has copied JPEGs, the Run screen shows **Clear Rejects** and **Delete Production Copies**. Each one asks once, with the file count and the space to be freed, and says the SD card is untouched.
+
+- **Clear Rejects** removes copied JPEGs under `Rejects/` only. T1, T2, T3, and `logs/` stay. The manifest records `copy_deleted` so a resume does not copy those rejects again.
+- **Delete Production Copies** removes copied JPEGs in T1, T2, T3, and Rejects, then archives the active manifest and CSV under `logs/archive/` so the next race starts fresh and does not skip files.
+
+Neither button follows a symlink out of the run folder, and neither opens the card.
 
 ## Tuning the thresholds
 
@@ -114,7 +124,7 @@ Values worth touching after you have a CSV:
 
 | Key | Default | What it does |
 | --- | --- | --- |
-| `maxConcurrent` | 1 | Photos in flight. Use 1 for heat. Try 2 if the iPad stays cool. |
+| `maxConcurrent` | 3 | Photos in flight. 3 overlaps the card read with scoring. Lower it if the iPad gets hot. |
 | `thumbnailMaxPixel` | 1800 | Decode size. Smaller is faster and a rougher sharpness number. |
 | `t1MaxYawDegrees` | 18 | How far off-axis a face can be and still be T1. |
 | `t1MinFaceSharpness` | 0.42 | Vision face quality required for T1 (0–1). |

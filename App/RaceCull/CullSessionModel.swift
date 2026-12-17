@@ -42,6 +42,9 @@ final class CullSessionModel: ObservableObject {
     @Published var activeBucket: ReviewBucket?
     @Published var reviewByBucket: [ReviewBucket: [ReviewPhoto]] = [:]
     @Published var viewerMessage: String?
+    @Published var rejectCopyCount = 0
+    @Published var productionCopyCount = 0
+    @Published var cleanupPrompt: CleanupPrompt?
 
     private var sourceURL: URL?
     private var customDestination: URL?
@@ -72,6 +75,17 @@ final class CullSessionModel: ObservableObject {
         runFolder != nil && !lastRunWasDry && (phase == .paused || phase == .finished)
     }
 
+    var showClearRejects: Bool { cleanupAllowed && rejectCopyCount > 0 }
+
+    var showDeleteProduction: Bool { cleanupAllowed && productionCopyCount > 0 }
+
+    private var cleanupAllowed: Bool {
+        switch phase {
+        case .idle, .paused, .finished: return true
+        case .scanning, .running, .pausing: return false
+        }
+    }
+
     func canReview(_ bucket: ReviewBucket) -> Bool {
         guard canOpenInFiles else { return false }
         switch bucket {
@@ -100,14 +114,14 @@ final class CullSessionModel: ObservableObject {
         }
         refreshDestinationLabel()
         modelNote = ConfigStore.modelNote(ConfigStore.loadModel(destination: nil))
+        refreshFieldInventory()
     }
 
     func refreshDestinationLabel() {
         if useDefaultDestination {
-            let folder = DestinationLayout.sanitizeRaceName(raceName)
-            destinationLabel = "On My iPad → CullMaster → RaceCull → \(folder)"
+            destinationLabel = Self.displayPath(root: "On My iPad → CullMaster", eventName: raceName)
         } else if let customDestination {
-            destinationLabel = customDestination.lastPathComponent
+            destinationLabel = Self.displayPath(root: customDestination.lastPathComponent, eventName: raceName)
         } else {
             destinationLabel = "No folder selected"
         }
@@ -118,6 +132,7 @@ final class CullSessionModel: ObservableObject {
         UserDefaults.standard.set(dryRun, forKey: BookmarkKey.dryRun)
         UserDefaults.standard.set(useDefaultDestination, forKey: BookmarkKey.useDefaultDestination)
         refreshDestinationLabel()
+        refreshFieldInventory()
     }
 
     func useAppFolder() {
@@ -191,19 +206,15 @@ final class CullSessionModel: ObservableObject {
         errorText = nil
         summary = ""
         pause.clear()
-        let destination: URL
-        if useDefaultDestination {
-            destination = ConfigStore.defaultRunFolder(raceName: raceName)
-            do {
-                try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
-            } catch {
-                errorText = "Couldn't create the run folder. \(error.localizedDescription)"
-                return
-            }
-        } else if let customDestination {
-            destination = customDestination
-        } else {
+        guard let root = destinationRoot() else {
             errorText = "Pick a destination folder."
+            return
+        }
+        let destination = DestinationLayout.runFolder(in: root, eventName: raceName)
+        do {
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        } catch {
+            errorText = "Couldn't create the run folder. \(error.localizedDescription)"
             return
         }
         guard beginAccess(sourceURL, flag: &accessingSource) else {
@@ -213,7 +224,7 @@ final class CullSessionModel: ObservableObject {
             return
         }
         if !useDefaultDestination {
-            guard beginAccess(destination, flag: &accessingDestination) else {
+            guard beginAccess(root, flag: &accessingDestination) else {
                 errorText = "Can't write the destination folder. Pick it again."
                 return
             }
@@ -231,10 +242,9 @@ final class CullSessionModel: ObservableObject {
         runFolder = destination
         lastRunWasDry = dryRun
         if useDefaultDestination {
-            let folder = DestinationLayout.sanitizeRaceName(raceName)
-            runFolderLabel = "On My iPad → CullMaster → RaceCull → \(folder)"
+            runFolderLabel = Self.displayPath(root: "On My iPad → CullMaster", eventName: raceName)
         } else {
-            runFolderLabel = destination.lastPathComponent
+            runFolderLabel = Self.displayPath(root: root.lastPathComponent, eventName: raceName)
         }
         let race = raceName
         let dry = dryRun
@@ -260,6 +270,7 @@ final class CullSessionModel: ObservableObject {
                 if !dry {
                     self.refreshCopiedCatalog()
                 }
+                self.refreshFieldInventory()
                 self.endBackgroundTask()
             }
         }
@@ -337,6 +348,7 @@ final class CullSessionModel: ObservableObject {
             _ = try CopiedPhotoDeleter.deleteCopy(entry: photo.entry, runFolder: runFolder)
             viewerMessage = nil
             refreshCopiedCatalog()
+            refreshFieldInventory()
         } catch {
             viewerMessage = "Couldn't delete that copy. The card was not changed."
         }
@@ -355,8 +367,45 @@ final class CullSessionModel: ObservableObject {
             _ = try CopiedPhotoMover.relocate(entry: photo.entry, to: bucket, runFolder: runFolder)
             viewerMessage = nil
             refreshCopiedCatalog()
+            refreshFieldInventory()
         } catch {
             viewerMessage = "Couldn't move that photo. The card was not changed."
+        }
+    }
+
+    func requestCleanup(_ scope: FieldCleanupScope) {
+        guard cleanupAllowed, let folder = activeDestinationFolder() else { return }
+        let plan = ProductionCleaner.plan(scope: scope, runFolder: folder)
+        cleanupPrompt = CleanupPrompt(scope: scope, plan: plan, runFolder: folder)
+    }
+
+    func performCleanup(_ prompt: CleanupPrompt) {
+        cleanupPrompt = nil
+        do {
+            let result = try ProductionCleaner.perform(prompt.plan, runFolder: prompt.runFolder)
+            if sameFolder(prompt.runFolder, runFolder), !lastRunWasDry {
+                if prompt.scope == .productionCopies, result.manifestReset {
+                    sessionCopiedKeys.removeAll()
+                    activeBucket = nil
+                }
+                refreshCopiedCatalog()
+            }
+            refreshFieldInventory()
+            let size = ProductionCleaner.formatBytes(result.freedBytes)
+            switch prompt.scope {
+            case .rejects:
+                status = "Cleared \(result.deletedCount) reject copies (\(size) freed). Your SD card is untouched."
+            case .productionCopies:
+                status = "Deleted \(result.deletedCount) production copies (\(size) freed). The next race starts fresh. Your SD card is untouched."
+            }
+            if result.failedCount > 0 {
+                errorText = "\(result.failedCount) copies could not be removed. The card was not changed."
+            } else {
+                errorText = nil
+            }
+        } catch {
+            errorText = "Couldn't clean up those copies. The card was not changed."
+            refreshFieldInventory()
         }
     }
 
@@ -409,6 +458,43 @@ final class CullSessionModel: ObservableObject {
         rejects = counts.rejects
     }
 
+    private func refreshFieldInventory() {
+        guard cleanupAllowed, let folder = activeDestinationFolder() else {
+            rejectCopyCount = 0
+            productionCopyCount = 0
+            return
+        }
+        let counts = ProductionCleaner.counts(runFolder: folder)
+        rejectCopyCount = counts.rejects
+        productionCopyCount = counts.production
+    }
+
+    private func destinationRoot() -> URL? {
+        if useDefaultDestination { return ConfigStore.documentsURL() }
+        return customDestination
+    }
+
+    private func activeDestinationFolder() -> URL? {
+        guard let root = destinationRoot() else { return nil }
+        if !useDefaultDestination {
+            guard beginAccess(root, flag: &accessingDestination) else { return nil }
+        }
+        return DestinationLayout.runFolder(in: root, eventName: raceName)
+    }
+
+    private static func displayPath(root: String, eventName: String) -> String {
+        if let folder = DestinationLayout.eventFolderName(eventName) {
+            return "\(root) → \(folder)"
+        }
+        return root
+    }
+
+    private func sameFolder(_ lhs: URL, _ rhs: URL?) -> Bool {
+        guard let rhs else { return false }
+        return lhs.standardizedFileURL.resolvingSymlinksInPath().path
+            == rhs.standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
     private func beginAccess(_ url: URL, flag: inout Bool) -> Bool {
         if flag { return true }
         let started = url.startAccessingSecurityScopedResource()
@@ -429,5 +515,19 @@ final class CullSessionModel: ObservableObject {
         guard backgroundTask != .invalid else { return }
         UIApplication.shared.endBackgroundTask(backgroundTask)
         backgroundTask = .invalid
+    }
+}
+
+struct CleanupPrompt: Identifiable {
+    let id = UUID()
+    let scope: FieldCleanupScope
+    let plan: FieldCleanupPlan
+    let runFolder: URL
+
+    var title: String {
+        switch scope {
+        case .rejects: return "Clear Rejects"
+        case .productionCopies: return "Delete Production Copies"
+        }
     }
 }

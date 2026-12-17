@@ -17,13 +17,39 @@ final class VisionFaceDetector: FaceDetecting {
     }
 
     static func detect(in image: CGImage) throws -> [RaceCullCore.FaceObservation] {
+        let rectangles = VNDetectFaceRectanglesRequest()
+        let scout = VNImageRequestHandler(cgImage: image, orientation: .up, options: [:])
+        do {
+            try scout.perform([rectangles])
+        } catch {
+            // Rectangle scout failed. Fall back to the full landmark pass so a face is not dropped.
+            return try detectLandmarksAndQuality(in: image, knownFaces: nil)
+        }
+        let found = rectangles.results ?? []
+        if found.isEmpty {
+            // No face rectangle, so the landmark and capture-quality networks would only repeat an empty search.
+            return []
+        }
+        return try detectLandmarksAndQuality(in: image, knownFaces: found)
+    }
+
+    /// Landmarks and capture quality run only after a face rectangle exists.
+    /// Passing those rectangles in skips a second face search. Quality still runs, because T1/T2 use it.
+    private static func detectLandmarksAndQuality(
+        in image: CGImage,
+        knownFaces: [VNFaceObservation]?
+    ) throws -> [RaceCullCore.FaceObservation] {
         let handler = VNImageRequestHandler(cgImage: image, orientation: .up, options: [:])
         let landmarks = VNDetectFaceLandmarksRequest()
+        if let knownFaces {
+            landmarks.inputFaceObservations = knownFaces
+        }
         let quality = VNDetectFaceCaptureQualityRequest()
         try handler.perform([landmarks, quality])
         let boxes = landmarks.results ?? []
         let qualities = quality.results ?? []
-        return boxes.map { observation in
+        let faces = boxes.isEmpty ? (knownFaces ?? []) : boxes
+        return faces.map { observation in
             convert(observation, captureQuality: matchingQuality(for: observation, among: qualities))
         }
     }
