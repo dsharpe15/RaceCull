@@ -1,6 +1,6 @@
 # RaceCull
 
-RaceCull sorts marathon JPEGs on an iPad. You point it at a Sony a6400 card, it scores every frame once, and it **copies** the files into tier folders. The card is never modified and nothing is deleted.
+CullMaster sorts marathon JPEGs on an iPad. You point it at a Sony a6400 card, it scores every frame once, and it **copies** the files into tier folders. The card is never modified and nothing is deleted. The home screen and Files app show **CullMaster**. The Xcode target, bundle id (`com.<TEAMID>.RaceCull`), and the build workflows stay RaceCull.
 
 It is an iPad-only SwiftUI app (iPadOS 17 or later). Face measurements come from Apple’s Vision framework. The tier rules, logs, manifest, and the small on-device grade model live in the `RaceCullCore` Swift package so they can be tested without an iPad.
 
@@ -10,7 +10,7 @@ Speed on a base 11-inch iPad, reading a card through a USB 2 hub, is **not known
 
 The default destination is in the app’s Documents folder, which the Files app shows as:
 
-`On My iPad → RaceCull → RaceCull → <race name or date>`
+`On My iPad → CullMaster → RaceCull → <race name or date>`
 
 Example for a race named Philadelphia:
 
@@ -87,12 +87,12 @@ Sharpness is the variance of a Laplacian over an 8×6 grid on the thumbnail. `sh
 
 ## Using it on race day
 
-1. Plug the card in through the hub. In RaceCull, tap **Pick card** and choose the card’s DCIM folder (or the folder of JPEGs). The bookmark is remembered if the app is killed while that card stays mounted. A new card needs a new pick; a6400 names are not unique.
+1. Plug the card in through the hub. In CullMaster, tap **Pick card** and choose the card’s DCIM folder (or the folder of JPEGs). The bookmark is remembered if the app is killed while that card stays mounted. A new card needs a new pick; a6400 names are not unique.
 2. Leave the destination on the RaceCull folder, or pick another folder. Type a race name, or leave it blank and the folder is today’s date.
 3. Optional: turn on **Dry run** to fill the CSV without copying, tune the thresholds, then run for real.
 4. Tap **Start**. The screen stays on while the run is going. Pause stops after the current photo. Start again to continue. Progress, tier counts, elapsed time, ETA, and photos per second stay on the Run screen.
 5. Guided Access and minimum brightness are fine. Pick the folders before you turn Guided Access on. The type is large and the background is black so it can still be read dimmed.
-6. When you get home, open Files → On My iPad → RaceCull and copy the run folder off the iPad. The card still has every original.
+6. When you get home, open Files → On My iPad → CullMaster and copy the run folder off the iPad. The card still has every original.
 
 If the app is backgrounded or iOS kills it, the manifest is already flushed after each photo. Tap Start again. Photos already logged are skipped.
 
@@ -102,7 +102,7 @@ A JPEG that cannot be decoded is copied into `Rejects/Empty` and logged, so you 
 
 Open **Thresholds** in the app, edit the numbers, and tap **Save thresholds**. That writes:
 
-`On My iPad → RaceCull → racecull-config.json`
+`On My iPad → CullMaster → racecull-config.json`
 
 The next run uses that file. If a run folder already contains its own `racecull-config.json`, that copy wins for that folder. The file actually used is also written to `logs/racecull-config.used.json`.
 
@@ -125,7 +125,7 @@ Values worth touching after you have a CSV:
 
 ## Training the grade
 
-**Train** asks for two folders you already sorted by hand: keepers and rejects (your Philadelphia sets work). RaceCull computes the same 14 features, holds out 20% of each set, and fits a logistic regression on the iPad. No network and no extra machine-learning library.
+**Train** asks for two folders you already sorted by hand: keepers and rejects (your Philadelphia sets work). CullMaster computes the same 14 features, holds out 20% of each set, and fits a logistic regression on the iPad. No network and no extra machine-learning library.
 
 It shows holdout accuracy and writes `racecull-model.json` next to the config in Files. The Run screen then says it is using trained weights. **Reset to built-in weights** deletes that file. You need at least 8 keepers and 8 rejects.
 
@@ -167,7 +167,7 @@ If step 2 fails because the name “RaceCull” is already taken on the App Stor
 
 ### 3. Install from TestFlight
 
-When the build finishes processing, open TestFlight on the iPad and install RaceCull. The upload is for internal testing, so the Apple ID on the iPad needs to be a user on your developer team. The first processing wait is on Apple’s side, after the GitHub job has already gone green.
+When the build finishes processing, open TestFlight on the iPad and install the app. It appears as CullMaster. The App Store Connect record is still named RaceCull. The upload is for internal testing, so the Apple ID on the iPad needs to be a user on your developer team. The first processing wait is on Apple’s side, after the GitHub job has already gone green.
 
 There is a separate **Tests** workflow. It runs the Swift package tests on Linux. It does not need the Apple secrets and it does not build the iPad app.
 

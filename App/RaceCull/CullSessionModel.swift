@@ -83,7 +83,7 @@ final class CullSessionModel: ObservableObject {
     func refreshDestinationLabel() {
         if useDefaultDestination {
             let folder = DestinationLayout.sanitizeRaceName(raceName)
-            destinationLabel = "On My iPad → RaceCull → RaceCull → \(folder)"
+            destinationLabel = "On My iPad → CullMaster → RaceCull → \(folder)"
         } else if let customDestination {
             destinationLabel = customDestination.lastPathComponent
         } else {

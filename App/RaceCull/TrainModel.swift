@@ -70,7 +70,7 @@ final class TrainModel: ObservableObject {
                     try ConfigStore.saveModel(trained.model)
                     let percent = String(format: "%.1f", trained.holdoutAccuracy * 100)
                     report = """
-                    Saved racecull-model.json in the RaceCull folder in Files.
+                    Saved racecull-model.json in the CullMaster folder in Files.
 
                     Holdout accuracy: \(percent)%
                     Train photos: \(trained.trainCount)
