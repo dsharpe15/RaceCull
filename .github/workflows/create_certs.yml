@@ -6,13 +6,6 @@ run-name: Create Certificates (${{ github.ref_name }})
 on: [workflow_call, workflow_dispatch]
 
 env:
-  TEAMID: ${{ secrets.TEAMID }}
-  GH_PAT: ${{ secrets.GH_PAT }}
-  GH_TOKEN: ${{ secrets.GH_PAT }}
-  MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
-  FASTLANE_KEY_ID: ${{ secrets.FASTLANE_KEY_ID }}
-  FASTLANE_ISSUER_ID: ${{ secrets.FASTLANE_ISSUER_ID }}
-  FASTLANE_KEY: ${{ secrets.FASTLANE_KEY }}
   FASTLANE_SKIP_UPDATE_CHECK: true
   FASTLANE_HIDE_CHANGELOG: true
 
@@ -31,6 +24,16 @@ jobs:
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v5
+
+      - name: Sanitize secrets
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+          TEAMID: ${{ secrets.TEAMID }}
+          FASTLANE_ISSUER_ID: ${{ secrets.FASTLANE_ISSUER_ID }}
+          FASTLANE_KEY_ID: ${{ secrets.FASTLANE_KEY_ID }}
+          FASTLANE_KEY: ${{ secrets.FASTLANE_KEY }}
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+        run: bash .github/scripts/sanitize-secrets.sh
 
       - name: Install Project Dependencies
         run: bundle install
@@ -78,6 +81,16 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+
+      - name: Sanitize secrets
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+          TEAMID: ${{ secrets.TEAMID }}
+          FASTLANE_ISSUER_ID: ${{ secrets.FASTLANE_ISSUER_ID }}
+          FASTLANE_KEY_ID: ${{ secrets.FASTLANE_KEY_ID }}
+          FASTLANE_KEY: ${{ secrets.FASTLANE_KEY }}
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+        run: bash .github/scripts/sanitize-secrets.sh
 
       - name: Install dependencies
         run: bundle install

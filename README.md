@@ -150,7 +150,7 @@ On GitHub, open this repository → **Settings → Secrets and variables → Act
 | `GH_PAT` | GitHub personal access token with the **repo** and **workflow** scopes, able to read your private `Match-Secrets` repo. |
 | `MATCH_PASSWORD` | The password that decrypts `Match-Secrets`. The same one Loop uses. |
 
-Do not put these values in the repository files.
+Do not put these values in the repository files. The workflows trim spaces and line breaks around each value before using it, including a newline left on the end when a token is copied from a text file. The `.p8` key keeps the line breaks inside the file.
 
 ### 2. Run the workflows in this order
 
