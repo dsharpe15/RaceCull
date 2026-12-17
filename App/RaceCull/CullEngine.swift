@@ -380,7 +380,7 @@ enum CullEngine {
             return false
         }
 
-        let scored: (PhotoFeatures, CullDecision) = autoreleasepool {
+        let scored: (PhotoFeatures, CullDecision) = autoreleasepool { () -> (PhotoFeatures, CullDecision) in
             guard let decoded = try? ImageLoading.thumbnail(of: file.url, maxPixel: config.thumbnailMaxPixel) else {
                 let decision = CullPipeline.decide(features: .unreadable, config: config, model: model)
                 return (.unreadable, decision)

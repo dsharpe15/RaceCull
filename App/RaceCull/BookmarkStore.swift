@@ -1,4 +1,5 @@
 import Foundation
+import RaceCullCore
 
 enum BookmarkKey {
     static let source = "racecull.bookmark.source"
