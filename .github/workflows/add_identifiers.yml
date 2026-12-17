@@ -18,7 +18,7 @@ jobs:
   identifiers:
     name: Add Identifiers
     needs: validate
-    runs-on: macos-latest
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-26-intel' }}
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v5

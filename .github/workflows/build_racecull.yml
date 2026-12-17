@@ -19,7 +19,7 @@ jobs:
   build:
     name: Build
     needs: [check_certs]
-    runs-on: macos-latest
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-26-intel' }}
     steps:
       - name: Show Xcode
         run: xcodebuild -version
