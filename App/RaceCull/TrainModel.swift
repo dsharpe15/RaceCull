@@ -62,7 +62,8 @@ final class TrainModel: ObservableObject {
                 config: config,
                 pause: pause
             ) { [weak self] text in
-                await MainActor.run { self?.progress = text }
+                let model = self
+                await MainActor.run { model?.progress = text }
             }
             switch result {
             case .success(let trained):
