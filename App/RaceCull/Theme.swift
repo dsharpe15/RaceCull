@@ -33,20 +33,38 @@ struct CountTile: View {
     var title: String
     var value: Int
     var color: Color
+    var action: (() -> Void)? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.system(size: 18, weight: .semibold, design: .rounded))
-                .foregroundStyle(color)
-            Text("\(value)")
-                .font(.system(size: 40, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(Theme.text)
+        let tile = ZStack(alignment: .topTrailing) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.system(size: 18, weight: .semibold, design: .rounded))
+                    .foregroundStyle(color)
+                Text("\(value)")
+                    .font(.system(size: 40, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.text)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if action != nil {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(color)
+                    .accessibilityHidden(true)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .background(Theme.card)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+        if let action {
+            Button(action: action) { tile }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(title), \(value)")
+                .accessibilityHint("Shows the copied photos")
+        } else {
+            tile.accessibilityElement(children: .combine)
+        }
     }
 }

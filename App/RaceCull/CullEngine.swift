@@ -20,7 +20,7 @@ struct LogSnapshot: Sendable {
 
 enum EngineEvent: Sendable {
     case scanning(Int)
-    case progress(filename: String, tier: String, grade: Double, snapshot: LogSnapshot, total: Int, elapsed: TimeInterval)
+    case progress(filename: String, tier: String, grade: Double, snapshot: LogSnapshot, total: Int, elapsed: TimeInterval, copiedKey: String?)
     case status(String)
     case finished(String)
 }
@@ -375,7 +375,8 @@ enum CullEngine {
                 grade: 0,
                 snapshot: snapshot,
                 total: total,
-                elapsed: Date().timeIntervalSince(started)
+                elapsed: Date().timeIntervalSince(started),
+                copiedKey: nil
             ))
             return false
         }
@@ -434,7 +435,8 @@ enum CullEngine {
             grade: decision.grade,
             snapshot: snapshot,
             total: total,
-            elapsed: Date().timeIntervalSince(started)
+            elapsed: Date().timeIntervalSince(started),
+            copiedKey: dryRun ? nil : key.value
         ))
         return false
     }

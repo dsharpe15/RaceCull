@@ -39,6 +39,9 @@ final class CullSessionModel: ObservableObject {
     @Published var summary = ""
     @Published var modelNote = ConfigStore.modelNote(.builtIn)
     @Published var errorText: String?
+    @Published var activeBucket: ReviewBucket?
+    @Published var reviewByBucket: [ReviewBucket: [ReviewPhoto]] = [:]
+    @Published var viewerMessage: String?
 
     private var sourceURL: URL?
     private var customDestination: URL?
@@ -47,6 +50,11 @@ final class CullSessionModel: ObservableObject {
     private let pause = PauseFlag()
     private var task: Task<Void, Never>?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    private var sessionCopiedKeys: Set<String> = []
+    private var runFolder: URL?
+    private var lastRunWasDry = true
+    private var runFolderLabel = ""
+    private var relocateInFlight = false
 
     var keepsScreenAwake: Bool { phase == .scanning || phase == .running || phase == .pausing }
 
@@ -59,6 +67,20 @@ final class CullSessionModel: ObservableObject {
     }
 
     var canStart: Bool { sourceURL != nil && phase != .pausing }
+
+    var canOpenInFiles: Bool {
+        runFolder != nil && !lastRunWasDry && (phase == .paused || phase == .finished)
+    }
+
+    func canReview(_ bucket: ReviewBucket) -> Bool {
+        guard canOpenInFiles else { return false }
+        switch bucket {
+        case .t1: return t1 > 0
+        case .t2: return t2 > 0
+        case .t3: return t3 > 0
+        case .rejects: return rejects > 0
+        }
+    }
 
     init() {
         let defaults = UserDefaults.standard
@@ -202,6 +224,18 @@ final class CullSessionModel: ObservableObject {
         total = 0
         processed = 0
         skipped = 0
+        sessionCopiedKeys.removeAll()
+        reviewByBucket = [:]
+        activeBucket = nil
+        viewerMessage = nil
+        runFolder = destination
+        lastRunWasDry = dryRun
+        if useDefaultDestination {
+            let folder = DestinationLayout.sanitizeRaceName(raceName)
+            runFolderLabel = "On My iPad → CullMaster → RaceCull → \(folder)"
+        } else {
+            runFolderLabel = destination.lastPathComponent
+        }
         let race = raceName
         let dry = dryRun
         task = Task {
@@ -223,6 +257,9 @@ final class CullSessionModel: ObservableObject {
                 } else {
                     self.phase = .idle
                 }
+                if !dry {
+                    self.refreshCopiedCatalog()
+                }
                 self.endBackgroundTask()
             }
         }
@@ -234,7 +271,7 @@ final class CullSessionModel: ObservableObject {
             phase = .scanning
             total = found
             status = "Scanning the card… \(found) JPEGs"
-        case .progress(let filename, let tier, let grade, let snapshot, let count, let elapsed):
+        case .progress(let filename, let tier, let grade, let snapshot, let count, let elapsed, let copiedKey):
             phase = pause.isPaused ? .pausing : .running
             currentFile = filename
             lastTier = tier
@@ -254,6 +291,9 @@ final class CullSessionModel: ObservableObject {
                 let remaining = max(0, count - snapshot.scored - snapshot.skipped)
                 eta = (elapsed / Double(snapshot.scored)) * Double(remaining)
             }
+            if let copiedKey {
+                sessionCopiedKeys.insert(copiedKey)
+            }
             if tier == "skip" {
                 status = "Skipping photos already in the log."
             } else {
@@ -267,6 +307,92 @@ final class CullSessionModel: ObservableObject {
             summary = text
             status = "Run logged. Summary is in the run folder."
         }
+    }
+
+    func openViewer(_ bucket: ReviewBucket) {
+        guard phase == .paused || phase == .finished, !lastRunWasDry, runFolder != nil else { return }
+        refreshCopiedCatalog()
+        let photos = reviewByBucket[bucket] ?? []
+        guard !photos.isEmpty else { return }
+        viewerMessage = nil
+        activeBucket = bucket
+    }
+
+    func closeViewer() {
+        activeBucket = nil
+        viewerMessage = nil
+    }
+
+    func copiedFileURL(for photo: ReviewPhoto) -> URL? {
+        guard let runFolder else { return nil }
+        return RunFolderPaths.fileURL(runFolder: runFolder, relativePath: photo.entry.destinationRelativePath)
+    }
+
+    /// Moves the copied file inside the run folder and rewrites the manifest. The SD card is not opened.
+    func relocate(_ photo: ReviewPhoto, to bucket: ReviewBucket) {
+        guard !relocateInFlight, let runFolder else { return }
+        if ReviewCatalog.bucket(of: photo.entry) == bucket {
+            viewerMessage = nil
+            return
+        }
+        relocateInFlight = true
+        defer { relocateInFlight = false }
+        do {
+            _ = try CopiedPhotoMover.relocate(entry: photo.entry, to: bucket, runFolder: runFolder)
+            viewerMessage = nil
+            refreshCopiedCatalog()
+        } catch {
+            viewerMessage = "Couldn't move that photo. The card was not changed."
+        }
+    }
+
+    func openInFiles() {
+        guard canOpenInFiles, let runFolder else { return }
+        let folder = URL(fileURLWithPath: runFolder.path, isDirectory: true)
+        guard let url = FilesLink.shareddocumentsURL(for: folder) else {
+            errorText = filesFallback
+            return
+        }
+        errorText = nil
+        let fallback = filesFallback
+        UIApplication.shared.open(url, options: [:]) { [weak self] accepted in
+            guard !accepted else { return }
+            Task { @MainActor in
+                self?.errorText = fallback
+            }
+        }
+    }
+
+    private var filesFallback: String {
+        let place = runFolderLabel.isEmpty ? destinationLabel : runFolderLabel
+        return "Couldn't open that folder in Files. Open the Files app and go to \(place)."
+    }
+
+    private func refreshCopiedCatalog() {
+        guard let runFolder, !lastRunWasDry else {
+            reviewByBucket = [:]
+            return
+        }
+        let manifestURL = RunFolderPaths.manifestURL(runFolder: runFolder)
+        guard let store = try? ManifestStore.load(from: manifestURL) else { return }
+        let manager = FileManager.default
+        let visible = store.entries.filter { entry in
+            guard sessionCopiedKeys.contains(entry.key) else { return false }
+            guard let url = RunFolderPaths.fileURL(runFolder: runFolder, relativePath: entry.destinationRelativePath) else {
+                return false
+            }
+            return manager.fileExists(atPath: url.path)
+        }
+        var grouped: [ReviewBucket: [ReviewPhoto]] = [:]
+        for bucket in ReviewBucket.allCases {
+            grouped[bucket] = ReviewCatalog.photos(in: bucket, entries: visible)
+        }
+        reviewByBucket = grouped
+        let counts = ReviewCatalog.counts(entries: visible)
+        t1 = counts.t1
+        t2 = counts.t2
+        t3 = counts.t3
+        rejects = counts.rejects
     }
 
     private func beginAccess(_ url: URL, flag: inout Bool) -> Bool {
