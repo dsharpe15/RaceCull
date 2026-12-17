@@ -13,6 +13,8 @@ public enum RejectReason: String, Codable, Equatable, CaseIterable, Sendable {
     case focusMiss = "focus_miss"
     case empty
     case nearMiss = "near_miss"
+    /// A person moved the copy into Rejects from the review screen. Scoring never produces this.
+    case manual
 
     public var folderName: String {
         switch self {
@@ -21,6 +23,7 @@ public enum RejectReason: String, Codable, Equatable, CaseIterable, Sendable {
         case .focusMiss: return "FocusMiss"
         case .empty: return "Empty"
         case .nearMiss: return "NearMiss"
+        case .manual: return "Manual"
         }
     }
 }

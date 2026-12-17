@@ -60,10 +60,10 @@ struct RunView: View {
                     .lineLimit(1)
 
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                    CountTile(title: "T1", value: model.t1, color: Theme.t1)
-                    CountTile(title: "T2", value: model.t2, color: Theme.t2)
-                    CountTile(title: "T3", value: model.t3, color: Theme.t3)
-                    CountTile(title: "Rejects", value: model.rejects, color: Theme.bad)
+                    CountTile(title: "T1", value: model.t1, color: Theme.t1, action: reviewAction(.t1))
+                    CountTile(title: "T2", value: model.t2, color: Theme.t2, action: reviewAction(.t2))
+                    CountTile(title: "T3", value: model.t3, color: Theme.t3, action: reviewAction(.t3))
+                    CountTile(title: "Rejects", value: model.rejects, color: Theme.bad, action: reviewAction(.rejects))
                 }
 
                 HStack {
@@ -95,6 +95,13 @@ struct RunView: View {
                 .opacity(model.canStart ? 1 : 0.45)
                 .accessibilityLabel(model.startTitle)
 
+                if model.canOpenInFiles {
+                    BigButton(title: "Open in Files", filled: false) {
+                        model.openInFiles()
+                    }
+                    .accessibilityHint("Opens this run folder in the Files app")
+                }
+
                 if !model.summary.isEmpty {
                     Text(model.summary)
                         .font(.system(size: 16, weight: .regular, design: .monospaced))
@@ -117,6 +124,14 @@ struct RunView: View {
                 model.didPickDestination(url)
             }
         }
+        .fullScreenCover(item: $model.activeBucket) { bucket in
+            PhotoViewer(model: model, bucket: bucket)
+        }
+    }
+
+    private func reviewAction(_ bucket: ReviewBucket) -> (() -> Void)? {
+        guard model.canReview(bucket) else { return nil }
+        return { model.openViewer(bucket) }
     }
 
     private var progressValue: Double {

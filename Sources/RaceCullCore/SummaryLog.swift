@@ -126,7 +126,7 @@ public enum SummaryLog {
         lines.append("  \(counts.rejectTotal) rejects")
         lines.append("")
         lines.append("Rejects by reason")
-        for reason in [RejectReason.blur, .exposure, .focusMiss, .empty, .nearMiss] {
+        for reason in [RejectReason.blur, .exposure, .focusMiss, .empty, .nearMiss, .manual] {
             lines.append("  \(reason.folderName): \(counts.rejects[reason] ?? 0)")
             if reason == .exposure {
                 lines.append("    under: \(counts.exposureUnder)")
