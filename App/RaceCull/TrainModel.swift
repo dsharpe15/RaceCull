@@ -138,7 +138,7 @@ final class TrainModel: ObservableObject {
                 if index % 5 == 0 {
                     await progress("\(index) of \(total)")
                 }
-                let example: TrainingExample? = autoreleasepool {
+                let example: TrainingExample? = autoreleasepool { () -> TrainingExample? in
                     guard let decoded = try? ImageLoading.thumbnail(of: url, maxPixel: config.thumbnailMaxPixel) else {
                         return nil
                     }

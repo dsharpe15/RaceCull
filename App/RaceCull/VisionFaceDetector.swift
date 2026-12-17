@@ -3,6 +3,9 @@ import Foundation
 import RaceCullCore
 import Vision
 
+/// The iOS 26 Vision SDK also defines `FaceObservation`. Use the package type by name.
+private typealias DetectedFace = RaceCullCore.FaceObservation
+
 /// Apple Vision adapter. The package never imports Vision; tests pass faces in directly.
 final class VisionFaceDetector: FaceDetecting {
     let image: CGImage
@@ -11,11 +14,11 @@ final class VisionFaceDetector: FaceDetecting {
         self.image = image
     }
 
-    func detectFaces(in image: GrayImage) async throws -> [FaceObservation] {
+    func detectFaces(in image: GrayImage) async throws -> [DetectedFace] {
         try Self.detect(in: self.image)
     }
 
-    static func detect(in image: CGImage) throws -> [FaceObservation] {
+    static func detect(in image: CGImage) throws -> [DetectedFace] {
         let handler = VNImageRequestHandler(cgImage: image, orientation: .up, options: [:])
         let landmarks = VNDetectFaceLandmarksRequest()
         let quality = VNDetectFaceCaptureQualityRequest()
@@ -44,10 +47,10 @@ final class VisionFaceDetector: FaceDetecting {
         return (dx * dx + dy * dy).squareRoot()
     }
 
-    private static func convert(_ observation: VNFaceObservation, captureQuality: Float?) -> FaceObservation {
+    private static func convert(_ observation: VNFaceObservation, captureQuality: Float?) -> DetectedFace {
         let box = observation.boundingBox
         let landmarks = observation.landmarks
-        return FaceObservation(
+        return DetectedFace(
             boundingBox: NormRect(
                 x: Double(box.origin.x),
                 y: Double(box.origin.y),
