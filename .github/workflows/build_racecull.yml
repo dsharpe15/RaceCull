@@ -38,10 +38,14 @@ jobs:
     name: Build
     needs: [check_certs]
     if: always() && (needs.check_certs.result == 'success' || needs.check_certs.result == 'skipped')
-    runs-on: ${{ vars.MACOS_RUNNER || 'macos-26-intel' }}
+    runs-on: ${{ vars.MACOS_RUNNER || 'xcode-27' }}
     steps:
       - name: Show Xcode
-        run: xcodebuild -version
+        run: |
+          # The xcode-27 image already defaults to Xcode 27. Pin it so gym/xcodebuild use the iOS 27 SDK.
+          sudo xcode-select --switch /Applications/Xcode.app
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
 
       - name: Checkout Repo
         uses: actions/checkout@v5

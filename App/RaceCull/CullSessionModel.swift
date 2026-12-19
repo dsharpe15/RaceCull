@@ -598,17 +598,17 @@ final class CullSessionModel: ObservableObject {
         }
     }
 
-    /// Writes a crop of the copied JPEG into the same folder. The original copy and the SD card stay untouched.
-    /// The write stays off the main thread. The in-memory catalog is updated in place so the Run screen count moves without a folder re-scan.
-    func saveCrop(photo: ReviewPhoto, jpegData: Data, bucket: ReviewBucket) async -> Bool {
+    /// Writes a crop of the copied JPEG into T1. The original copy stays in its current folder, and the SD card stays untouched.
+    /// The write stays off the main thread. The in-memory catalog is updated in place so the Run screen T1 count moves without a folder re-scan.
+    func saveCrop(photo: ReviewPhoto, jpegData: Data) async -> Bool {
         guard let runFolder else { return false }
         let entry = photo.entry
         do {
             let saved = try await Task.detached(priority: .userInitiated) {
                 try CopiedPhotoCropper.save(jpegData: jpegData, from: entry, runFolder: runFolder)
             }.value
-            insertCachedCrop(saved, into: bucket)
-            viewerMessage = "Saved to \(bucket.title)"
+            insertCachedCrop(saved, into: .t1)
+            viewerMessage = "Saved to T1"
             viewerMessageIsError = false
             refreshFieldInventory()
             return true

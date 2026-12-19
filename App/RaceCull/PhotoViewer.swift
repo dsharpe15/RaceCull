@@ -9,6 +9,7 @@ struct PhotoViewer: View {
     @State private var index = 0
     @State private var movePicker = false
     @State private var cropping = false
+    @State private var showingGrid = false
     @State private var focusedPhotoID: String?
 
     private var pages: [(ReviewPhoto, URL)] {
@@ -22,19 +23,30 @@ struct PhotoViewer: View {
 
     var body: some View {
         ZStack {
-            Color.black
-            PhotoPager(urls: pages.map(\.1), index: $index)
-                .ignoresSafeArea()
+            Theme.background
+            if showingGrid {
+                PhotoGridView(
+                    pages: pages,
+                    focusedIndex: index,
+                    onSelect: { selected in
+                        index = selected
+                        focusedPhotoID = pages.indices.contains(selected) ? pages[selected].0.id : focusedPhotoID
+                        showingGrid = false
+                    }
+                )
+            } else {
+                PhotoPager(urls: pages.map(\.1), index: $index)
+                    .ignoresSafeArea()
+            }
         }
-        .background(Color.black.ignoresSafeArea())
+        .background(Theme.background.ignoresSafeArea())
         .overlay(alignment: .top) { if !cropping { header } }
-        .overlay(alignment: .bottom) { if !cropping { bottomBar } }
+        .overlay(alignment: .bottom) { if !cropping && !showingGrid { bottomBar } }
         .overlay {
             if cropping, let current, let url = pages.indices.contains(index) ? pages[index].1 : nil {
                 CropRunnerView(
                     photo: current,
                     url: url,
-                    bucket: bucket,
                     onCancel: {
                         cropping = false
                     },
@@ -82,6 +94,22 @@ struct PhotoViewer: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Close")
+
+            Button {
+                movePicker = false
+                showingGrid.toggle()
+            } label: {
+                Text(showingGrid ? "Photo" : "Grid")
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .background(Color.black.opacity(0.55))
+                    .foregroundStyle(Theme.text)
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(showingGrid ? "Show photo" : "Grid")
+            .disabled(pages.isEmpty)
 
             Spacer(minLength: 8)
                 .allowsHitTesting(false)

@@ -246,7 +246,10 @@ public enum PhotoCropError: Error, Equatable, CustomStringConvertible {
 }
 
 public enum CopiedPhotoCropper {
-    /// Writes a new JPEG next to the copied photo. The original copy and the SD card stay untouched.
+    /// Folder every saved crop is written into, regardless of the source photo's bucket.
+    public static let destinationFolder = ReviewBucket.t1.destinationFolder
+
+    /// Writes a new JPEG into the run's T1 folder. The original copy stays in its current folder, and the SD card stays untouched.
     public static func save(
         jpegData: Data,
         from entry: ManifestEntry,
@@ -272,10 +275,21 @@ public enum CopiedPhotoCropper {
             throw PhotoCropError.missingFile
         }
 
-        let folder = (entry.destinationRelativePath as NSString).deletingLastPathComponent
+        let folder = destinationFolder
         guard RunFolderPaths.isSafeRelative(folder) else { throw PhotoCropError.unsafePath }
+        guard let folderJoined = RunFolderPaths.joinedURL(runFolder: runFolder, relativePath: folder) else {
+            throw PhotoCropError.unsafePath
+        }
+        do {
+            try fileManager.createDirectory(at: folderJoined, withIntermediateDirectories: true)
+        } catch {
+            throw PhotoCropError.writeFailed(error.localizedDescription)
+        }
         guard let folderURL = RunFolderPaths.fileURL(runFolder: runFolder, relativePath: folder) else {
             throw PhotoCropError.unsafePath
+        }
+        guard RunFolderPaths.isInside(folderURL, root: runFolder) else {
+            throw PhotoCropError.outsideRunFolder
         }
         let existing = (try? fileManager.contentsOfDirectory(atPath: folderURL.path)) ?? []
         let chosen = RunnerCrop.nextFilename(original: entry.copiedFilenameForCrop, used: Set(existing))
@@ -324,11 +338,11 @@ public enum CopiedPhotoCropper {
             fileSize: fileSize,
             key: key.value,
             sourceRelativePath: entry.sourceRelativePath,
-            tier: entry.tier,
+            tier: Tier.t1.rawValue,
             destinationRelativePath: relativePath,
             grade: entry.grade,
-            primaryReason: entry.primaryReason,
-            secondaryReasons: entry.secondaryReasons,
+            primaryReason: "",
+            secondaryReasons: [],
             closenessToT3: entry.closenessToT3,
             exposureDirection: entry.exposureDirection,
             dryRun: false,
