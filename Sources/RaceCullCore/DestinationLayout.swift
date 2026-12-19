@@ -39,7 +39,8 @@ public enum DestinationLayout {
     }
 
     /// Blank event name means flat `T1` / `T2` / `T3` / `Rejects` directly inside `destination`.
-    /// A typed name adds one subfolder so back-to-back races stay apart.
+    /// A typed name adds one race subfolder so back-to-back races stay apart.
+    /// Each card of that race then gets its own `Card 1`, `Card 2`, … folder. See `CardFolders`.
     /// Whitespace-only input is blank. `sanitizeRaceName` still turns a blank string into a date;
     /// call this when the field itself decides the layout.
     public static func eventFolderName(_ raw: String, date: Date = Date(), timeZone: TimeZone = .current) -> String? {

@@ -31,9 +31,13 @@ logs/
   racecull-config.used.json
 ```
 
-Type a name when back-to-back races should stay apart. `Philadelphia Marathon` becomes:
+Type a name when back-to-back races should stay apart. Each card of that race gets its own folder, so a second SD card does not mix into the first card’s T1, T2, T3, and Rejects. `Philadelphia Marathon` becomes:
 
-`On My iPad → CullMaster → Philadelphia-Marathon → T1, T2, T3, Rejects, logs`
+`On My iPad → CullMaster → Philadelphia-Marathon → Card 1 → T1, T2, T3, Rejects, logs`
+
+The first card is created when you tap Start. No extra question. When you pick a new card for a race that already has a card, CullMaster asks first, for example “New card for Philadelphia Marathon?” and “Create Card 2 folders?”. Create makes those folders. Cancel leaves the cards you already have.
+
+A race folder from an earlier version, with T1, T2, T3, and Rejects sitting directly inside the race, still opens. A new SD card for that race gets its own card folder instead of mixing in.
 
 `T1`, `T2`, and `T3` are the keepers. Rejects are filed by the main reason. A file that almost passed the last keeper test goes in `Rejects/NearMiss` so you can glance at it later. Exposure rejects are marked under, over, or both in the CSV and the summary.
 
@@ -93,7 +97,7 @@ Sharpness is the variance of a Laplacian over an 8×6 grid on the thumbnail. `sh
 ## Using it on race day
 
 1. Plug the card in through the hub. In CullMaster, tap **Pick card** and choose the card’s DCIM folder (or the folder of JPEGs). The bookmark is remembered if the app is killed while that card stays mounted. A new card needs a new pick; a6400 names are not unique.
-2. Leave the destination on CullMaster, or pick another folder. Leave Event / Race name blank for flat T1, T2, T3, and Rejects. Type a name when that race should get its own folder.
+2. Leave the destination on CullMaster, or pick another folder. Leave Event / Race name blank for flat T1, T2, T3, and Rejects. Type a name when that race should get its own folder. The first card of a named race is Card 1. Picking another card later asks before it creates Card 2, Card 3, and so on.
 3. Optional: turn on **Dry run** to fill the CSV without copying, tune the thresholds, then run for real.
 4. Tap **Start**. The screen stays on while the run is going. Pause stops after the current photo. Start again to continue. Progress, tier counts, elapsed time, ETA, and photos per second stay on the Run screen.
 5. Guided Access and minimum brightness are fine. Pick the folders before you turn Guided Access on. The type is large and the background is black so it can still be read dimmed.
@@ -101,14 +105,16 @@ Sharpness is the variance of a Laplacian over an 8×6 grid on the thumbnail. `sh
 
 If the app is backgrounded or iOS kills it, the manifest is already flushed after each photo. Tap Start again. Photos already logged are skipped.
 
+Close CullMaster and open it again. The last cull stays on the Run screen until those copies are wiped. The line above the tiles names the race and the card. Tap T1, T2, T3, or Rejects to open those copies in the app. Counts match the files still in the folders. When a race has more than one card left, the card names sit above the tiles. The newest card that still has copies is the one opened.
+
 A JPEG that cannot be decoded is copied into `Rejects/Empty` and logged, so you can see it. If the card disappears (several reads fail in a row), the run pauses and does not mark those files done.
 
 After a real run, or whenever that folder already has copied JPEGs, the Run screen shows **Clear Rejects** and **Delete Production Copies**. Each one asks once, with the file count and the space to be freed, and says the SD card is untouched.
 
-- **Clear Rejects** removes copied JPEGs under `Rejects/` only. T1, T2, T3, and `logs/` stay. The manifest records `copy_deleted` so a resume does not copy those rejects again.
-- **Delete Production Copies** removes copied JPEGs in T1, T2, T3, and Rejects, then archives the active manifest and CSV under `logs/archive/` so the next race starts fresh and does not skip files.
+- **Clear Rejects** removes copied JPEGs under `Rejects/` only. T1, T2, T3, and `logs/` stay. The manifest records `copy_deleted` so a resume does not copy those rejects again. Rejects drops off the tiles. The keepers stay open.
+- **Delete Production Copies** removes copied JPEGs in T1, T2, T3, and Rejects, then archives the active manifest and CSV under `logs/archive/` so the next race starts fresh and does not skip files. That card drops off the Run screen. If another card of the race still has copies, that card opens instead.
 
-Neither button follows a symlink out of the run folder, and neither opens the card.
+Neither button follows a symlink out of the card folder, and neither opens the card. Folders outside that card, including anything named `T1 Edited`, are left alone.
 
 ## Tuning the thresholds
 

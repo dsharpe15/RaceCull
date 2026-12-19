@@ -59,6 +59,33 @@ struct RunView: View {
                     .foregroundStyle(Theme.secondary)
                     .lineLimit(1)
 
+                if !model.showingCull.isEmpty {
+                    Text("Showing \(model.showingCull)")
+                        .font(.system(size: 22, weight: .bold, design: .rounded))
+                        .foregroundStyle(Theme.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if model.cardChoices.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(model.cardChoices) { card in
+                                let selected = model.selectedCardFolder == card.relativeFolder
+                                Button(card.name) {
+                                    model.showCard(card)
+                                }
+                                .font(.system(size: 18, weight: .bold, design: .rounded))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                                .background(selected ? Color.white : Theme.card)
+                                .foregroundStyle(selected ? Color.black : Color.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .disabled(model.phase == .running || model.phase == .scanning || model.phase == .pausing)
+                                .accessibilityAddTraits(selected ? .isSelected : [])
+                            }
+                        }
+                    }
+                }
+
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
                     CountTile(title: "T1", value: model.t1, color: Theme.t1, action: reviewAction(.t1))
                     CountTile(title: "T2", value: model.t2, color: Theme.t2, action: reviewAction(.t2))
@@ -156,6 +183,23 @@ struct RunView: View {
             }
         } message: { prompt in
             Text(prompt.plan.message)
+        }
+        .alert(
+            Text(model.newCardPrompt?.title ?? "New card"),
+            isPresented: Binding(
+                get: { model.newCardPrompt != nil },
+                set: { if !$0 { model.cancelNewCard() } }
+            ),
+            presenting: model.newCardPrompt
+        ) { prompt in
+            Button(prompt.cancelTitle, role: .cancel) {
+                model.cancelNewCard()
+            }
+            Button(prompt.confirmTitle) {
+                model.confirmNewCard()
+            }
+        } message: { prompt in
+            Text(prompt.message)
         }
     }
 
