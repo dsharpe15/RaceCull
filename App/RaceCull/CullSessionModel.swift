@@ -45,6 +45,10 @@ final class CullSessionModel: ObservableObject {
     @Published var rejectCopyCount = 0
     @Published var productionCopyCount = 0
     @Published var cleanupPrompt: CleanupPrompt?
+    @Published var showingCull = ""
+    @Published var cardChoices: [OpenableCard] = []
+    @Published var selectedCardFolder = ""
+    @Published var newCardPrompt: NewCardPrompt?
 
     private var sourceURL: URL?
     private var customDestination: URL?
@@ -53,11 +57,18 @@ final class CullSessionModel: ObservableObject {
     private let pause = PauseFlag()
     private var task: Task<Void, Never>?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
-    private var sessionCopiedKeys: Set<String> = []
     private var runFolder: URL?
     private var lastRunWasDry = true
     private var runFolderLabel = ""
     private var relocateInFlight = false
+    private var reconciling = false
+    private var lastCull: LastCullRecord?
+    private var approvedNumber: Int?
+    private var approvedSourcePath: String?
+    private var approvedRaceName: String?
+    private var pendingSourceURL: URL?
+    private var pendingSourceIsCurrent = false
+    private var acceptedNewCard = false
 
     var keepsScreenAwake: Bool { phase == .scanning || phase == .running || phase == .pausing }
 
@@ -112,16 +123,18 @@ final class CullSessionModel: ObservableObject {
         if let url = BookmarkStore.resolve(BookmarkKey.destination) {
             customDestination = url
         }
+        lastCull = LastCullStore.load(directory: supportDirectory())
         refreshDestinationLabel()
         modelNote = ConfigStore.modelNote(ConfigStore.loadModel(destination: nil))
-        refreshFieldInventory()
+        refreshOpenCullFromDisk(announce: true)
     }
 
     func refreshDestinationLabel() {
+        let cardName = plannedCardName()
         if useDefaultDestination {
-            destinationLabel = Self.displayPath(root: "On My iPad → CullMaster", eventName: raceName)
+            destinationLabel = Self.displayPath(root: "On My iPad → CullMaster", eventName: raceName, cardName: cardName)
         } else if let customDestination {
-            destinationLabel = Self.displayPath(root: customDestination.lastPathComponent, eventName: raceName)
+            destinationLabel = Self.displayPath(root: customDestination.lastPathComponent, eventName: raceName, cardName: cardName)
         } else {
             destinationLabel = "No folder selected"
         }
@@ -131,6 +144,9 @@ final class CullSessionModel: ObservableObject {
         UserDefaults.standard.set(raceName, forKey: BookmarkKey.raceName)
         UserDefaults.standard.set(dryRun, forKey: BookmarkKey.dryRun)
         UserDefaults.standard.set(useDefaultDestination, forKey: BookmarkKey.useDefaultDestination)
+        if let approvedRaceName, !CardFolders.sameRace(approvedRaceName, raceName) {
+            clearApproval()
+        }
         refreshDestinationLabel()
         refreshFieldInventory()
     }
@@ -147,13 +163,119 @@ final class CullSessionModel: ObservableObject {
             errorText = "The card folder didn’t stay available. Pick it again."
             return
         }
-        stopAccess(&accessingSource, url: sourceURL)
-        sourceURL = url
-        accessingSource = true
-        sourceLabel = url.lastPathComponent
-        try? BookmarkStore.save(url, key: BookmarkKey.source)
+        guard let root = destinationRoot() else {
+            url.stopAccessingSecurityScopedResource()
+            errorText = "Pick a destination folder."
+            return
+        }
+        let sourcePath = CullPaths.canonicalPath(url.path)
+        guard DestinationLayout.eventFolderName(raceName) != nil else {
+            commitSource(url, alreadyAccessing: true)
+            clearApproval()
+            status = "Card folder saved. Start will copy keepers off the card. Nothing on the card is deleted."
+            refreshDestinationLabel()
+            return
+        }
+        let raceFolder = DestinationLayout.runFolder(in: root, eventName: raceName)
+        let binding = bindingForForm()
+        let decision = CardFolders.decidePick(
+            raceName: raceName,
+            raceFolder: raceFolder,
+            newSourcePath: sourcePath,
+            boundSourcePath: binding.source,
+            boundRaceName: binding.race,
+            boundRelativeFolder: binding.folder,
+            boundIsLegacy: binding.legacy,
+            destinationRoot: root
+        )
+        switch decision {
+        case .automaticFirstCard:
+            commitSource(url, alreadyAccessing: true)
+            clearApproval()
+            errorText = nil
+            status = "Card folder saved. Start will copy keepers off the card. Nothing on the card is deleted."
+            refreshDestinationLabel()
+        case .resume(let info):
+            commitSource(url, alreadyAccessing: true)
+            clearApproval()
+            errorText = nil
+            status = "Same card. Start continues \(info.name). Nothing on the card is deleted."
+            refreshDestinationLabel()
+        case .confirmNext(let prompt):
+            presentNewCard(prompt, source: url, isCurrentSource: false)
+        }
+    }
+
+    func confirmNewCard() {
+        guard let prompt = newCardPrompt, let url = pendingSourceURL, let root = destinationRoot() else { return }
+        do {
+            _ = try CardFolders.create(in: prompt.raceFolder, number: prompt.nextNumber)
+        } catch {
+            errorText = "Couldn't create Card \(prompt.nextNumber) folders."
+            return
+        }
+        acceptedNewCard = true
+        newCardPrompt = nil
+        commitSource(url, alreadyAccessing: true)
+        pendingSourceURL = nil
+        pendingSourceIsCurrent = false
+        acceptedNewCard = false
+        let sourcePath = CullPaths.canonicalPath(url.path)
+        approvedNumber = prompt.nextNumber
+        approvedSourcePath = sourcePath
+        approvedRaceName = prompt.raceName
+        let cardURL = prompt.raceFolder.appendingPathComponent(CardFolders.displayName(number: prompt.nextNumber), isDirectory: true)
+        let relative = CullPaths.relativePath(from: root, to: cardURL) ?? ""
+        bindSource(
+            relative: relative,
+            name: CardFolders.displayName(number: prompt.nextNumber),
+            number: prompt.nextNumber,
+            legacy: false,
+            sourcePath: sourcePath
+        )
         errorText = nil
-        status = "Card folder saved. Start will copy keepers off the card. Nothing on the card is deleted."
+        status = "Card \(prompt.nextNumber) folders are ready. Tap Start. Nothing on the card is deleted."
+        refreshDestinationLabel()
+    }
+
+    func cancelNewCard() {
+        if acceptedNewCard { return }
+        guard newCardPrompt != nil || pendingSourceURL != nil else { return }
+        let hadPrompt = newCardPrompt != nil
+        newCardPrompt = nil
+        if let url = pendingSourceURL, !pendingSourceIsCurrent {
+            url.stopAccessingSecurityScopedResource()
+        }
+        pendingSourceURL = nil
+        pendingSourceIsCurrent = false
+        guard hadPrompt else { return }
+        if lastCull?.hasOpenCull == true, let name = lastCull?.openCardFolderName, !name.isEmpty {
+            status = "Still on \(name)."
+        } else {
+            status = "No new card folder was created."
+        }
+    }
+
+    func showCard(_ card: OpenableCard) {
+        guard phase == .idle || phase == .paused || phase == .finished else { return }
+        guard var record = lastCull, let root = root(forOpen: record) else { return }
+        guard let folder = CullPaths.resolve(root: root, relativeFolder: card.relativeFolder) else { return }
+        let restored = CullRestore.load(runFolder: folder)
+        guard restored.hasCopies else {
+            refreshOpenCullFromDisk(announce: false)
+            return
+        }
+        record.hasOpenCull = true
+        record.openCardFolderName = card.name
+        record.openCardNumber = card.isLegacy ? nil : card.number
+        record.openIsLegacy = card.isLegacy
+        record.openRelativeFolder = card.relativeFolder
+        lastCull = record
+        saveLastCull()
+        applyRestored(restored, folder: folder, record: record, makeFinished: true)
+        status = "Showing \(record.showingTitle)."
+        refreshCardChoices()
+        refreshFieldInventory()
     }
 
     func didPickDestination(_ url: URL) {
@@ -195,6 +317,9 @@ final class CullSessionModel: ObservableObject {
             }
         } else if phase == .active {
             endBackgroundTask()
+            if !keepsScreenAwake {
+                refreshOpenCullFromDisk(announce: false)
+            }
         }
     }
 
@@ -210,12 +335,53 @@ final class CullSessionModel: ObservableObject {
             errorText = "Pick a destination folder."
             return
         }
-        let destination = DestinationLayout.runFolder(in: root, eventName: raceName)
-        do {
-            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
-        } catch {
-            errorText = "Couldn't create the run folder. \(error.localizedDescription)"
+        let sourcePath = CullPaths.canonicalPath(sourceURL.path)
+        let binding = bindingForForm()
+        let placement = CardFolders.placementForRun(
+            raceName: raceName,
+            destinationRoot: root,
+            sourcePath: sourcePath,
+            boundSourcePath: binding.source,
+            boundRaceName: binding.race,
+            boundRelativeFolder: binding.folder,
+            boundIsLegacy: binding.legacy,
+            approvedNumber: currentApprovedNumber(sourcePath: sourcePath)
+        )
+        let destination: URL
+        let info: CardFolderInfo?
+        switch placement {
+        case .needsConfirmation(let prompt):
+            presentNewCard(prompt, source: sourceURL, isCurrentSource: true)
             return
+        case .flat(let url):
+            destination = url
+            info = nil
+            do {
+                try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+            } catch {
+                errorText = "Couldn't create the run folder. \(error.localizedDescription)"
+                return
+            }
+        case .ready(let card):
+            info = card
+            destination = card.url
+            do {
+                if card.isLegacy {
+                    try FileManager.default.createDirectory(at: card.url, withIntermediateDirectories: true)
+                } else if let number = card.number {
+                    _ = try CardFolders.create(in: card.url.deletingLastPathComponent(), number: number)
+                }
+            } catch {
+                errorText = card.isLegacy
+                    ? "Couldn't create the run folder. \(error.localizedDescription)"
+                    : "Couldn't create \(card.name) folders."
+                return
+            }
+        }
+        let saved = lastCull ?? .empty
+        let dryOnAnotherDestination = dryRun && saved.hasOpenCull && saved.usesDefaultDestination != useDefaultDestination
+        if !dryOnAnotherDestination {
+            noteRunDestination(destination: destination, root: root, info: info, sourcePath: sourcePath, openedCull: false)
         }
         guard beginAccess(sourceURL, flag: &accessingSource) else {
             errorText = "Can't read the card. Unplug and replug it, then pick the folder again."
@@ -229,22 +395,34 @@ final class CullSessionModel: ObservableObject {
                 return
             }
         }
+        if !dryRun && !dryOnAnotherDestination {
+            noteRunDestination(destination: destination, root: root, info: info, sourcePath: sourcePath, openedCull: true)
+        }
         rememberSettings()
+        clearApproval()
         phase = .scanning
         status = "Scanning the card…"
         total = 0
         processed = 0
         skipped = 0
-        sessionCopiedKeys.removeAll()
+        t1 = 0
+        t2 = 0
+        t3 = 0
+        rejects = 0
         reviewByBucket = [:]
         activeBucket = nil
         viewerMessage = nil
         runFolder = destination
         lastRunWasDry = dryRun
+        let cardLabel = (info?.isLegacy == false) ? info?.name : nil
         if useDefaultDestination {
-            runFolderLabel = Self.displayPath(root: "On My iPad → CullMaster", eventName: raceName)
+            runFolderLabel = Self.displayPath(root: "On My iPad → CullMaster", eventName: raceName, cardName: cardLabel)
         } else {
-            runFolderLabel = Self.displayPath(root: root.lastPathComponent, eventName: raceName)
+            runFolderLabel = Self.displayPath(root: root.lastPathComponent, eventName: raceName, cardName: cardLabel)
+        }
+        showingCull = cullTitle(info: info)
+        if !dryRun {
+            selectedCardFolder = CullPaths.relativePath(from: root, to: destination) ?? ""
         }
         let race = raceName
         let dry = dryRun
@@ -269,6 +447,7 @@ final class CullSessionModel: ObservableObject {
                 }
                 if !dry {
                     self.refreshCopiedCatalog()
+                    self.refreshCardChoices()
                 }
                 self.refreshFieldInventory()
                 self.endBackgroundTask()
@@ -282,7 +461,7 @@ final class CullSessionModel: ObservableObject {
             phase = .scanning
             total = found
             status = "Scanning the card… \(found) JPEGs"
-        case .progress(let filename, let tier, let grade, let snapshot, let count, let elapsed, let copiedKey):
+        case .progress(let filename, let tier, let grade, let snapshot, let count, let elapsed, _):
             phase = pause.isPaused ? .pausing : .running
             currentFile = filename
             lastTier = tier
@@ -301,9 +480,6 @@ final class CullSessionModel: ObservableObject {
                 photosPerSecond = Double(snapshot.scored) / elapsed
                 let remaining = max(0, count - snapshot.scored - snapshot.skipped)
                 eta = (elapsed / Double(snapshot.scored)) * Double(remaining)
-            }
-            if let copiedKey {
-                sessionCopiedKeys.insert(copiedKey)
             }
             if tier == "skip" {
                 status = "Skipping photos already in the log."
@@ -374,7 +550,7 @@ final class CullSessionModel: ObservableObject {
     }
 
     func requestCleanup(_ scope: FieldCleanupScope) {
-        guard cleanupAllowed, let folder = activeDestinationFolder() else { return }
+        guard cleanupAllowed, let folder = runFolder else { return }
         let plan = ProductionCleaner.plan(scope: scope, runFolder: folder)
         cleanupPrompt = CleanupPrompt(scope: scope, plan: plan, runFolder: folder)
     }
@@ -383,14 +559,12 @@ final class CullSessionModel: ObservableObject {
         cleanupPrompt = nil
         do {
             let result = try ProductionCleaner.perform(prompt.plan, runFolder: prompt.runFolder)
-            if sameFolder(prompt.runFolder, runFolder), !lastRunWasDry {
+            if sameFolder(prompt.runFolder, runFolder) {
                 if prompt.scope == .productionCopies, result.manifestReset {
-                    sessionCopiedKeys.removeAll()
                     activeBucket = nil
                 }
-                refreshCopiedCatalog()
             }
-            refreshFieldInventory()
+            refreshOpenCullFromDisk(announce: false)
             let size = ProductionCleaner.formatBytes(result.freedBytes)
             switch prompt.scope {
             case .rejects:
@@ -405,7 +579,7 @@ final class CullSessionModel: ObservableObject {
             }
         } catch {
             errorText = "Couldn't clean up those copies. The card was not changed."
-            refreshFieldInventory()
+            refreshOpenCullFromDisk(announce: false)
         }
     }
 
@@ -436,30 +610,27 @@ final class CullSessionModel: ObservableObject {
             reviewByBucket = [:]
             return
         }
-        let manifestURL = RunFolderPaths.manifestURL(runFolder: runFolder)
-        guard let store = try? ManifestStore.load(from: manifestURL) else { return }
-        let manager = FileManager.default
-        let visible = store.entries.filter { entry in
-            guard sessionCopiedKeys.contains(entry.key) else { return false }
-            guard let url = RunFolderPaths.fileURL(runFolder: runFolder, relativePath: entry.destinationRelativePath) else {
-                return false
+        let restored = CullRestore.load(runFolder: runFolder)
+        guard restored.hasCopies else {
+            reviewByBucket = [:]
+            t1 = 0
+            t2 = 0
+            t3 = 0
+            rejects = 0
+            if !reconciling && phase != .scanning && phase != .running && phase != .pausing {
+                refreshOpenCullFromDisk(announce: false)
             }
-            return manager.fileExists(atPath: url.path)
+            return
         }
-        var grouped: [ReviewBucket: [ReviewPhoto]] = [:]
-        for bucket in ReviewBucket.allCases {
-            grouped[bucket] = ReviewCatalog.photos(in: bucket, entries: visible)
-        }
-        reviewByBucket = grouped
-        let counts = ReviewCatalog.counts(entries: visible)
-        t1 = counts.t1
-        t2 = counts.t2
-        t3 = counts.t3
-        rejects = counts.rejects
+        reviewByBucket = restored.photos
+        t1 = restored.counts.t1
+        t2 = restored.counts.t2
+        t3 = restored.counts.t3
+        rejects = restored.counts.rejects
     }
 
     private func refreshFieldInventory() {
-        guard cleanupAllowed, let folder = activeDestinationFolder() else {
+        guard cleanupAllowed, let folder = runFolder else {
             rejectCopyCount = 0
             productionCopyCount = 0
             return
@@ -474,19 +645,305 @@ final class CullSessionModel: ObservableObject {
         return customDestination
     }
 
-    private func activeDestinationFolder() -> URL? {
-        guard let root = destinationRoot() else { return nil }
-        if !useDefaultDestination {
-            guard beginAccess(root, flag: &accessingDestination) else { return nil }
+    private static func displayPath(root: String, eventName: String, cardName: String?) -> String {
+        var text = root
+        if let folder = DestinationLayout.eventFolderName(eventName) {
+            text += " → \(folder)"
         }
-        return DestinationLayout.runFolder(in: root, eventName: raceName)
+        if let cardName, !cardName.isEmpty {
+            text += " → \(cardName)"
+        }
+        return text
     }
 
-    private static func displayPath(root: String, eventName: String) -> String {
-        if let folder = DestinationLayout.eventFolderName(eventName) {
-            return "\(root) → \(folder)"
+    private struct FormBinding {
+        var source = ""
+        var race = ""
+        var folder = ""
+        var legacy = false
+    }
+
+    private func bindingForForm() -> FormBinding {
+        guard let record = lastCull else { return FormBinding() }
+        guard record.boundUsesDefaultDestination == useDefaultDestination else { return FormBinding() }
+        return FormBinding(
+            source: record.boundSourcePath,
+            race: record.boundRaceName,
+            folder: record.boundRelativeFolder,
+            legacy: record.boundIsLegacy
+        )
+    }
+
+    private func currentApprovedNumber(sourcePath: String) -> Int? {
+        guard let approvedNumber, approvedNumber > 0,
+              let approvedRaceName, let approvedSourcePath else { return nil }
+        guard CardFolders.sameRace(approvedRaceName, raceName) else { return nil }
+        guard CullPaths.samePath(approvedSourcePath, sourcePath) else { return nil }
+        return approvedNumber
+    }
+
+    private func clearApproval() {
+        approvedNumber = nil
+        approvedSourcePath = nil
+        approvedRaceName = nil
+    }
+
+    private func plannedCardName() -> String? {
+        guard let root = destinationRoot() else { return nil }
+        let sourcePath = sourceURL.map { CullPaths.canonicalPath($0.path) } ?? ""
+        let binding = bindingForForm()
+        return CardFolders.plannedCardName(
+            raceName: raceName,
+            destinationRoot: root,
+            sourcePath: sourcePath,
+            boundSourcePath: binding.source,
+            boundRaceName: binding.race,
+            boundRelativeFolder: binding.folder,
+            boundIsLegacy: binding.legacy,
+            approvedNumber: currentApprovedNumber(sourcePath: sourcePath)
+        )
+    }
+
+    private func presentNewCard(_ prompt: CardPrompt, source: URL, isCurrentSource: Bool) {
+        guard let root = destinationRoot() else {
+            if !isCurrentSource {
+                source.stopAccessingSecurityScopedResource()
+            }
+            return
         }
-        return root
+        pendingSourceURL = source
+        pendingSourceIsCurrent = isCurrentSource
+        let raceFolder = DestinationLayout.runFolder(in: root, eventName: raceName)
+        newCardPrompt = NewCardPrompt(
+            title: prompt.title,
+            message: prompt.message,
+            confirmTitle: prompt.confirmTitle,
+            cancelTitle: prompt.cancelTitle,
+            nextNumber: prompt.nextNumber,
+            raceName: raceName,
+            raceFolder: raceFolder
+        )
+    }
+
+    private func commitSource(_ url: URL, alreadyAccessing: Bool) {
+        if !alreadyAccessing {
+            guard url.startAccessingSecurityScopedResource() else {
+                errorText = "The card folder didn’t stay available. Pick it again."
+                return
+            }
+        }
+        if sourceURL?.standardizedFileURL.path != url.standardizedFileURL.path {
+            stopAccess(&accessingSource, url: sourceURL)
+        }
+        sourceURL = url
+        accessingSource = true
+        sourceLabel = url.lastPathComponent
+        try? BookmarkStore.save(url, key: BookmarkKey.source)
+        errorText = nil
+    }
+
+    private func bindSource(relative: String, name: String, number: Int?, legacy: Bool, sourcePath: String) {
+        var record = lastCull ?? .empty
+        let flat = DestinationLayout.eventFolderName(raceName) == nil
+        record.boundSourcePath = sourcePath
+        record.boundSourceLabel = sourceLabel
+        record.boundRaceName = flat ? "" : raceName
+        record.boundRelativeFolder = relative
+        record.boundCardFolderName = flat ? "" : name
+        record.boundCardNumber = flat || legacy ? nil : number
+        record.boundIsLegacy = flat ? false : legacy
+        record.boundUsesDefaultDestination = useDefaultDestination
+        lastCull = record
+        saveLastCull()
+    }
+
+    private func noteRunDestination(
+        destination: URL,
+        root: URL,
+        info: CardFolderInfo?,
+        sourcePath: String,
+        openedCull: Bool
+    ) {
+        var record = lastCull ?? .empty
+        let relative = CullPaths.relativePath(from: root, to: destination) ?? ""
+        let legacy = info?.isLegacy ?? false
+        let number = legacy ? nil : info?.number
+        let name = info?.name ?? ""
+        if openedCull {
+            record.hasOpenCull = true
+            record.openRaceName = raceName
+            record.openCardFolderName = name
+            record.openCardNumber = number
+            record.openIsLegacy = legacy
+            record.openRelativeFolder = relative
+            record.usesDefaultDestination = useDefaultDestination
+        }
+        let flat = DestinationLayout.eventFolderName(raceName) == nil
+        record.boundSourcePath = sourcePath
+        record.boundSourceLabel = sourceLabel
+        record.boundRaceName = flat ? "" : raceName
+        record.boundRelativeFolder = relative
+        record.boundCardFolderName = flat ? "" : name
+        record.boundCardNumber = flat || legacy ? nil : number
+        record.boundIsLegacy = flat ? false : legacy
+        record.boundUsesDefaultDestination = useDefaultDestination
+        lastCull = record
+        saveLastCull()
+    }
+
+    private func cullTitle(info: CardFolderInfo?) -> String {
+        let race = raceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let card = info?.name ?? ""
+        if !race.isEmpty, !card.isEmpty { return "\(race) · \(card)" }
+        if !race.isEmpty { return race }
+        if !card.isEmpty { return card }
+        return "Last cull"
+    }
+
+    private func refreshOpenCullFromDisk(announce: Bool) {
+        guard !reconciling else { return }
+        guard phase == .idle || phase == .paused || phase == .finished else { return }
+        reconciling = true
+        defer { reconciling = false }
+        var record = lastCull ?? .empty
+        guard let openRoot = root(forOpen: record) else {
+            if announce {
+                status = "The last cull’s folder isn’t available."
+            }
+            return
+        }
+        let boundRoot = root(forBound: record)
+        var reconciled = LastCullLibrary.reconcile(
+            record: record,
+            destinationRoot: openRoot,
+            boundRoot: boundRoot
+        )
+        if reconciled.folder == nil || !reconciled.record.hasOpenCull,
+           let formRoot = destinationRoot(),
+           let adopted = LastCullLibrary.recordOpeningLatest(
+               raceName: raceName,
+               destinationRoot: formRoot,
+               usesDefaultDestination: useDefaultDestination,
+               existing: reconciled.record
+           ) {
+            reconciled = LastCullLibrary.reconcile(
+                record: adopted,
+                destinationRoot: formRoot,
+                boundRoot: root(forBound: adopted)
+            )
+        }
+        record = reconciled.record
+        if record.hasOpenCull || !record.boundSourcePath.isEmpty {
+            lastCull = record
+            saveLastCull()
+        } else {
+            lastCull = nil
+            try? LastCullStore.clear(directory: supportDirectory())
+        }
+        if let folder = reconciled.folder, record.hasOpenCull {
+            let restored = CullRestore.load(runFolder: folder)
+            let wasPaused = phase == .paused
+            applyRestored(restored, folder: folder, record: record, makeFinished: !wasPaused)
+            if announce {
+                if sourceURL == nil {
+                    status = "Last cull is open. Tap T1, T2, T3, or Rejects."
+                } else {
+                    status = "Showing \(record.showingTitle)."
+                }
+            }
+        } else {
+            clearOpenViewer()
+        }
+        refreshCardChoices()
+        refreshFieldInventory()
+    }
+
+    private func applyRestored(_ restored: RestoredCull, folder: URL, record: LastCullRecord, makeFinished: Bool) {
+        if runFolder?.standardizedFileURL.path != folder.standardizedFileURL.path {
+            activeBucket = nil
+            viewerMessage = nil
+        }
+        runFolder = folder
+        lastRunWasDry = false
+        if makeFinished { phase = .finished }
+        reviewByBucket = restored.photos
+        t1 = restored.counts.t1
+        t2 = restored.counts.t2
+        t3 = restored.counts.t3
+        rejects = restored.counts.rejects
+        showingCull = record.showingTitle
+        selectedCardFolder = record.openRelativeFolder
+        let cardLabel = record.openIsLegacy ? nil : (record.openCardFolderName.isEmpty ? nil : record.openCardFolderName)
+        let rootName = record.usesDefaultDestination
+            ? "On My iPad → CullMaster"
+            : (customDestination?.lastPathComponent ?? "Folder")
+        runFolderLabel = Self.displayPath(root: rootName, eventName: record.openRaceName, cardName: cardLabel)
+    }
+
+    private func clearOpenViewer() {
+        runFolder = nil
+        lastRunWasDry = true
+        if phase == .finished || phase == .idle || phase == .paused {
+            phase = .idle
+        }
+        t1 = 0
+        t2 = 0
+        t3 = 0
+        rejects = 0
+        reviewByBucket = [:]
+        showingCull = ""
+        cardChoices = []
+        selectedCardFolder = ""
+        activeBucket = nil
+        viewerMessage = nil
+    }
+
+    private func refreshCardChoices() {
+        guard let record = lastCull, record.hasOpenCull, let root = root(forOpen: record) else {
+            cardChoices = []
+            return
+        }
+        guard let open = CullPaths.resolve(root: root, relativeFolder: record.openRelativeFolder) else {
+            cardChoices = []
+            return
+        }
+        let raceFolder: URL
+        if record.openCardNumber != nil && !record.openIsLegacy {
+            raceFolder = open.deletingLastPathComponent()
+        } else {
+            raceFolder = open
+        }
+        cardChoices = LastCullLibrary.openableCards(in: raceFolder, destinationRoot: root)
+        selectedCardFolder = record.openRelativeFolder
+    }
+
+    private func root(forOpen record: LastCullRecord) -> URL? {
+        if record.usesDefaultDestination { return ConfigStore.documentsURL() }
+        guard ensureCustomAccess() else { return nil }
+        return customDestination
+    }
+
+    private func root(forBound record: LastCullRecord) -> URL? {
+        if record.boundUsesDefaultDestination { return ConfigStore.documentsURL() }
+        guard ensureCustomAccess() else { return nil }
+        return customDestination
+    }
+
+    private func ensureCustomAccess() -> Bool {
+        guard let customDestination else { return false }
+        return beginAccess(customDestination, flag: &accessingDestination)
+    }
+
+    private func supportDirectory() -> URL {
+        let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("CullMaster", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    private func saveLastCull() {
+        guard let lastCull else { return }
+        try? LastCullStore.save(lastCull, directory: supportDirectory())
     }
 
     private func sameFolder(_ lhs: URL, _ rhs: URL?) -> Bool {
@@ -516,6 +973,17 @@ final class CullSessionModel: ObservableObject {
         UIApplication.shared.endBackgroundTask(backgroundTask)
         backgroundTask = .invalid
     }
+}
+
+struct NewCardPrompt: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
+    let confirmTitle: String
+    let cancelTitle: String
+    let nextNumber: Int
+    let raceName: String
+    let raceFolder: URL
 }
 
 struct CleanupPrompt: Identifiable {
