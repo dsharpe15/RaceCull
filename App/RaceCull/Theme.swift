@@ -35,6 +35,7 @@ struct CountTile: View {
     var title: String
     var value: Int
     var color: Color
+    var detail: String = ""
     var action: (() -> Void)? = nil
 
     var body: some View {
@@ -47,6 +48,14 @@ struct CountTile: View {
                     .font(.system(size: 40, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(Theme.text)
+                if !detail.isEmpty {
+                    Text(detail)
+                        .font(.system(size: 14, weight: .medium, design: .rounded))
+                        .foregroundStyle(Theme.secondary)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.85)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if action != nil {
@@ -63,10 +72,16 @@ struct CountTile: View {
         if let action {
             Button(action: action) { tile }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(title), \(value)")
+                .accessibilityLabel(accessibilityText)
                 .accessibilityHint("Shows the copied photos")
         } else {
             tile.accessibilityElement(children: .combine)
+                .accessibilityLabel(accessibilityText)
         }
+    }
+
+    private var accessibilityText: String {
+        if detail.isEmpty { return "\(title), \(value)" }
+        return "\(title), \(value). \(detail)"
     }
 }

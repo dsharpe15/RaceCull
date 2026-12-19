@@ -85,19 +85,112 @@ final class AnalyzerTests: XCTestCase {
         XCTAssertEqual(decision.tier, .t1, features.notes)
     }
 
-    func testLargestFaceIsTheOneThatIsScored() {
-        let image = GrayImage.filled(width: 40, height: 40, value: 100)
-        let tiny = FaceObservation(boundingBox: NormRect(x: 0.1, y: 0.1, width: 0.05, height: 0.05))
-        let large = FaceObservation(
-            boundingBox: NormRect(x: 0.2, y: 0.2, width: 0.4, height: 0.4),
-            yawRadians: 0,
-            rollRadians: 0,
-            captureQuality: 0.5,
+    func testBestQualifyingFaceIsTheOneThatIsScored() {
+        let image = checkerboard(width: 96, height: 72, cell: 3)
+        let largeTurnedAway = FaceObservation(
+            boundingBox: NormRect(x: 0.12, y: 0.22, width: 0.34, height: 0.42),
+            yawRadians: 1.15,
+            rollRadians: 0.02,
+            captureQuality: 0.55,
             landmarks: openFace()
         )
-        let features = PhotoAnalyzer.analyze(image: image, faces: [tiny, large], config: .default)
+        let smallerLooking = FaceObservation(
+            boundingBox: NormRect(x: 0.58, y: 0.30, width: 0.16, height: 0.20),
+            yawRadians: 0.04,
+            rollRadians: 0.02,
+            captureQuality: 0.90,
+            landmarks: openFace()
+        )
+        let features = PhotoAnalyzer.analyze(
+            image: image,
+            faces: [largeTurnedAway, smallerLooking],
+            config: .default
+        )
         XCTAssertEqual(features.faceCount, 2)
-        XCTAssertEqual(features.faceSize, 0.16, accuracy: 0.0001)
+        XCTAssertEqual(features.faceSize, smallerLooking.boundingBox.area, accuracy: 0.0001)
+        XCTAssertEqual(features.faceSharpness, 0.90, accuracy: 0.0001)
+        XCTAssertTrue(features.notes.contains("best_face"))
+        let decision = CullPipeline.decide(features: features, config: .default, model: .builtIn)
+        XCTAssertEqual(decision.tier, .t1, features.notes)
+    }
+
+    func testLargeTurnedAwayFaceAndSmallerCameraFacingFaceIsT1() {
+        let image = checkerboard(width: 96, height: 72, cell: 3)
+        let largeSoft = FaceObservation(
+            boundingBox: NormRect(x: 0.10, y: 0.18, width: 0.36, height: 0.46),
+            yawRadians: 1.20,
+            rollRadians: 0.04,
+            captureQuality: 0.18,
+            landmarks: openFace()
+        )
+        let smallerSharp = FaceObservation(
+            boundingBox: NormRect(x: 0.56, y: 0.28, width: 0.18, height: 0.22),
+            yawRadians: 0.03,
+            rollRadians: 0.01,
+            captureQuality: 0.88,
+            landmarks: openFace()
+        )
+        let features = PhotoAnalyzer.analyze(image: image, faces: [largeSoft, smallerSharp], config: .default)
+        let decision = CullPipeline.decide(features: features, config: .default, model: .builtIn)
+        XCTAssertEqual(features.faceCount, 2)
+        XCTAssertEqual(decision.tier, .t1, "sharpness \(features.faceSharpness) size \(features.faceSize) yaw \(features.yawDegrees ?? -1) notes \(features.notes)")
+    }
+
+    func testLargeBlurryFaceAndSharpSideGlancingFaceIsT2() {
+        let image = checkerboard(width: 96, height: 72, cell: 3)
+        let largeBlurry = FaceObservation(
+            boundingBox: NormRect(x: 0.10, y: 0.18, width: 0.36, height: 0.46),
+            yawRadians: 0.04,
+            rollRadians: 0.02,
+            captureQuality: 0.08,
+            landmarks: openFace()
+        )
+        let smallerGlance = FaceObservation(
+            boundingBox: NormRect(x: 0.56, y: 0.28, width: 0.18, height: 0.22),
+            yawRadians: 0.90,
+            rollRadians: 0.02,
+            captureQuality: 0.72,
+            landmarks: openFace()
+        )
+        let features = PhotoAnalyzer.analyze(image: image, faces: [largeBlurry, smallerGlance], config: .default)
+        let decision = CullPipeline.decide(features: features, config: .default, model: .builtIn)
+        XCTAssertEqual(features.faceCount, 2)
+        XCTAssertEqual(decision.tier, .t2, "sharpness \(features.faceSharpness) size \(features.faceSize) yaw \(features.yawDegrees ?? -1) notes \(features.notes)")
+        XCTAssertGreaterThan(abs(features.yawDegrees ?? 0), CullConfig.default.t1MaxYawDegrees)
+    }
+
+    func testMultipleUnusableFacesAreRejected() {
+        let image = checkerboard(width: 96, height: 72, cell: 3)
+        let blockedLarge = FaceObservation(
+            boundingBox: NormRect(x: 0.12, y: 0.20, width: 0.32, height: 0.40),
+            yawRadians: 0.02,
+            rollRadians: 0.01,
+            captureQuality: 0.91
+        )
+        let blockedSmall = FaceObservation(
+            boundingBox: NormRect(x: 0.58, y: 0.30, width: 0.16, height: 0.20),
+            yawRadians: 0.03,
+            rollRadians: 0.01,
+            captureQuality: 0.86
+        )
+        let features = PhotoAnalyzer.analyze(image: image, faces: [blockedLarge, blockedSmall], config: .default)
+        let decision = CullPipeline.decide(features: features, config: .default, model: .builtIn)
+        XCTAssertEqual(features.faceCount, 2)
+        XCTAssertTrue(features.faceFound)
+        XCTAssertTrue(features.edgeCutOrBlocked)
+        XCTAssertEqual(decision.tier, .reject)
+        XCTAssertNotEqual(decision.tier, .t1)
+        XCTAssertNotEqual(decision.tier, .t2)
+        XCTAssertNotEqual(decision.tier, .t3)
+    }
+
+    func testNoFaceStaysRejectedWhenTheFrameIsSharp() {
+        let image = checkerboard(width: 96, height: 72, cell: 3)
+        let features = PhotoAnalyzer.analyze(image: image, faces: [], config: .default)
+        let decision = CullPipeline.decide(features: features, config: .default, model: .builtIn)
+        XCTAssertFalse(features.faceFound)
+        XCTAssertEqual(decision.tier, .reject)
+        XCTAssertEqual(decision.primaryReason, .empty)
     }
 
     func testTinyFaceMeasuresSubjectOnTheRunner() {

@@ -42,6 +42,7 @@ final class CullSessionModel: ObservableObject {
     @Published var activeBucket: ReviewBucket?
     @Published var reviewByBucket: [ReviewBucket: [ReviewPhoto]] = [:]
     @Published var viewerMessage: String?
+    @Published var viewerMessageIsError = true
     @Published var rejectCopyCount = 0
     @Published var productionCopyCount = 0
     @Published var cleanupPrompt: CleanupPrompt?
@@ -532,6 +533,7 @@ final class CullSessionModel: ObservableObject {
         let photos = reviewByBucket[bucket] ?? []
         guard !photos.isEmpty else { return }
         viewerMessage = nil
+        viewerMessageIsError = true
         activeBucket = bucket
     }
 
@@ -550,6 +552,7 @@ final class CullSessionModel: ObservableObject {
     func closeViewer() {
         activeBucket = nil
         viewerMessage = nil
+        viewerMessageIsError = true
     }
 
     func copiedFileURL(for photo: ReviewPhoto) -> URL? {
@@ -565,10 +568,12 @@ final class CullSessionModel: ObservableObject {
         do {
             _ = try CopiedPhotoDeleter.deleteCopy(entry: photo.entry, runFolder: runFolder)
             viewerMessage = nil
+            viewerMessageIsError = true
             removeCachedPhoto(photo, from: .rejects)
             refreshFieldInventory()
         } catch {
             viewerMessage = "Couldn't delete that copy. The card was not changed."
+            viewerMessageIsError = true
         }
     }
 
@@ -584,10 +589,33 @@ final class CullSessionModel: ObservableObject {
         do {
             let updated = try CopiedPhotoMover.relocate(entry: photo.entry, to: bucket, runFolder: runFolder)
             viewerMessage = nil
+            viewerMessageIsError = true
             moveCachedPhoto(photo, to: bucket, updated: updated)
             refreshFieldInventory()
         } catch {
             viewerMessage = "Couldn't move that photo. The card was not changed."
+            viewerMessageIsError = true
+        }
+    }
+
+    /// Writes a crop of the copied JPEG into the same folder. The original copy and the SD card stay untouched.
+    /// The write stays off the main thread. The in-memory catalog is updated in place so the Run screen count moves without a folder re-scan.
+    func saveCrop(photo: ReviewPhoto, jpegData: Data, bucket: ReviewBucket) async -> Bool {
+        guard let runFolder else { return false }
+        let entry = photo.entry
+        do {
+            let saved = try await Task.detached(priority: .userInitiated) {
+                try CopiedPhotoCropper.save(jpegData: jpegData, from: entry, runFolder: runFolder)
+            }.value
+            insertCachedCrop(saved, into: bucket)
+            viewerMessage = "Saved to \(bucket.title)"
+            viewerMessageIsError = false
+            refreshFieldInventory()
+            return true
+        } catch {
+            viewerMessage = "Couldn't save that crop. The card was not changed."
+            viewerMessageIsError = true
+            return false
         }
     }
 
@@ -994,6 +1022,35 @@ final class CullSessionModel: ObservableObject {
             urlByID[moved.id] = url
         }
         reviewURLs[bucket] = destination.compactMap { urlByID[$0.id] }
+        recountFromCatalog()
+        storeCatalogForOpenCard()
+    }
+
+    private func insertCachedCrop(_ entry: ManifestEntry, into bucket: ReviewBucket) {
+        var urlByID: [String: URL] = [:]
+        let previousPhotos = reviewByBucket[bucket] ?? []
+        let previousURLs = reviewURLs[bucket] ?? []
+        for (item, url) in zip(previousPhotos, previousURLs) {
+            urlByID[item.id] = url
+        }
+        let photo = ReviewPhoto(entry: entry)
+        var photos = previousPhotos
+        photos.append(photo)
+        photos.sort { lhs, rhs in
+            let order = lhs.copiedFilename.localizedStandardCompare(rhs.copiedFilename)
+            if order == .orderedSame { return lhs.id < rhs.id }
+            return order == .orderedAscending
+        }
+        reviewByBucket[bucket] = photos
+        if let folder = runFolder,
+           let url = RunFolderPaths.fileURL(runFolder: folder, relativePath: entry.destinationRelativePath) {
+            urlByID[photo.id] = url
+        }
+        reviewURLs[bucket] = photos.compactMap { item in
+            if let known = urlByID[item.id] { return known }
+            guard let folder = runFolder else { return nil }
+            return RunFolderPaths.fileURL(runFolder: folder, relativePath: item.entry.destinationRelativePath)
+        }
         recountFromCatalog()
         storeCatalogForOpenCard()
     }

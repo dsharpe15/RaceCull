@@ -87,10 +87,34 @@ struct RunView: View {
                 }
 
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                    CountTile(title: "T1", value: model.t1, color: Theme.t1, action: reviewAction(.t1))
-                    CountTile(title: "T2", value: model.t2, color: Theme.t2, action: reviewAction(.t2))
-                    CountTile(title: "T3", value: model.t3, color: Theme.t3, action: reviewAction(.t3))
-                    CountTile(title: "Rejects", value: model.rejects, color: Theme.bad, action: reviewAction(.rejects))
+                    CountTile(
+                        title: "T1",
+                        value: model.t1,
+                        color: Theme.t1,
+                        detail: "Sharp runner facing the camera, strong framing, clean exposure.",
+                        action: reviewAction(.t1)
+                    )
+                    CountTile(
+                        title: "T2",
+                        value: model.t2,
+                        color: Theme.t2,
+                        detail: "Sharp runner with a clear face, glancing away or a bit smaller.",
+                        action: reviewAction(.t2)
+                    )
+                    CountTile(
+                        title: "T3",
+                        value: model.t3,
+                        color: Theme.t3,
+                        detail: "Visible face, sharp enough to keep as a backup.",
+                        action: reviewAction(.t3)
+                    )
+                    CountTile(
+                        title: "Rejects",
+                        value: model.rejects,
+                        color: Theme.bad,
+                        detail: "No visible face, blurry runner, missed focus, empty frame, or bad exposure.",
+                        action: reviewAction(.rejects)
+                    )
                 }
 
                 HStack {

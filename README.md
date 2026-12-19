@@ -78,6 +78,8 @@ A dry run writes the same logs and does not copy. A later real run on the same c
 
 Each photo is decoded once, down to a long edge of about 1800 pixels (ImageIO thumbnail, not the full 24 megapixel bitmap), scored once, and then the rules run in order. The first tier it qualifies for wins.
 
+When more than one face is in the frame, CullMaster scores every face and keeps the best one. A sharp runner looking at the camera can put the photo in T1 even when a closer runner is turned away or soft. Ties go to the sharper face, then the larger face. A frame with no visible face is still a reject.
+
 1. **T1** — a usable face, sharp, decent size, decent exposure, both eyes open, and yaw/roll inside the frontal limits (looking at the camera).
 2. **T2** — a usable face that meets the T2 sharpness, size, and exposure bars. Profiles, eyes down, and sunglasses land here, and so does a runner looking at the camera who missed one T1 gate.
 3. **T3** — a visible face or head that is not cut off and not blocked, at least `t3MinFaceSharpness`, on a frame that is sharp, sharper than the background, reasonably exposed, and not a misfire. A distant runner can land here when the face is smaller than T2. A frame with no face does not.
@@ -105,7 +107,9 @@ Sharpness is the variance of a Laplacian over an 8×6 grid on the thumbnail. `sh
 
 If the app is backgrounded or iOS kills it, the manifest is already flushed after each photo. Tap Start again. Photos already logged are skipped.
 
-Close CullMaster and open it again. The last cull stays on the Run screen until those copies are wiped. The line above the tiles names the race and the card. Tap T1, T2, T3, or Rejects to open those copies in the app. Counts match the files still in the folders. When a race has more than one card left, the card names sit above the tiles. The newest card that still has copies is the one opened.
+Close CullMaster and open it again. The last cull stays on the Run screen until those copies are wiped. The line above the tiles names the race and the card. Each tile also says, in one line, what that bucket is for. Tap T1, T2, T3, or Rejects to open those copies in the app. Counts match the files still in the folders. When a race has more than one card left, the card names sit above the tiles. The newest card that still has copies is the one opened.
+
+In the photo viewer, **Crop Runner** finds the runners in the photo on screen. If more than one face is there, tap the runner you want. The crop keeps the head and the chest bib, in a tall 2:3 frame. Drag the box to nudge it, or drag the corner to resize it. **Save Crop** writes a new file next to the copy, named with `_crop1`, `_crop2`, and so on. The original copy stays, and the SD card is not changed. After a save the viewer stays on the full photo so a second runner can be cropped too. A small crop shows “Small crop — may look soft if printed” and can still be saved.
 
 A JPEG that cannot be decoded is copied into `Rejects/Empty` and logged, so you can see it. If the card disappears (several reads fail in a row), the run pauses and does not mark those files done.
 

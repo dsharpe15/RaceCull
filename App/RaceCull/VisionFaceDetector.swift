@@ -48,10 +48,28 @@ final class VisionFaceDetector: FaceDetecting {
         try handler.perform([landmarks, quality])
         let boxes = landmarks.results ?? []
         let qualities = quality.results ?? []
-        let faces = boxes.isEmpty ? (knownFaces ?? []) : boxes
-        return faces.map { observation in
-            convert(observation, captureQuality: matchingQuality(for: observation, among: qualities))
+        // Keep every face the rectangle scout found. A landmark miss on one runner
+        // must not drop that runner, and a second face must not replace the first.
+        let seeds = knownFaces ?? boxes
+        if seeds.isEmpty {
+            return boxes.map { observation in
+                convert(observation, captureQuality: matchingQuality(for: observation, among: qualities))
+            }
         }
+        return seeds.map { seed in
+            let detailed = closest(seed, among: boxes)
+            let observation = detailed ?? seed
+            return convert(observation, captureQuality: matchingQuality(for: seed, among: qualities))
+        }
+    }
+
+    private static func closest(_ face: VNFaceObservation, among others: [VNFaceObservation]) -> VNFaceObservation? {
+        let target = CGPoint(x: face.boundingBox.midX, y: face.boundingBox.midY)
+        let match = others.min { lhs, rhs in
+            distance(lhs.boundingBox, target) < distance(rhs.boundingBox, target)
+        }
+        guard let match, distance(match.boundingBox, target) < 0.08 else { return nil }
+        return match
     }
 
     private static func matchingQuality(for face: VNFaceObservation, among others: [VNFaceObservation]) -> Float? {
