@@ -10,10 +10,7 @@ struct PhotoViewer: View {
     @State private var movePicker = false
 
     private var pages: [(ReviewPhoto, URL)] {
-        (model.reviewByBucket[bucket] ?? []).compactMap { photo in
-            guard let url = model.copiedFileURL(for: photo) else { return nil }
-            return (photo, url)
-        }
+        model.reviewPages(for: bucket)
     }
 
     private var current: ReviewPhoto? {

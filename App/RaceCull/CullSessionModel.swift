@@ -61,8 +61,12 @@ final class CullSessionModel: ObservableObject {
     private var lastRunWasDry = true
     private var runFolderLabel = ""
     private var relocateInFlight = false
-    private var reconciling = false
     private var lastCull: LastCullRecord?
+    private var diskGeneration = 0
+    private var diskTask: Task<Void, Never>?
+    private var catalogs: [String: RestoredCull] = [:]
+    private var reviewURLs: [ReviewBucket: [URL]] = [:]
+    private var cleanupInFlight = false
     private var approvedNumber: Int?
     private var approvedSourcePath: String?
     private var approvedRaceName: String?
@@ -148,7 +152,6 @@ final class CullSessionModel: ObservableObject {
             clearApproval()
         }
         refreshDestinationLabel()
-        refreshFieldInventory()
     }
 
     func useAppFolder() {
@@ -156,6 +159,7 @@ final class CullSessionModel: ObservableObject {
         useDefaultDestination = true
         BookmarkStore.clear(BookmarkKey.destination)
         rememberSettings()
+        refreshOpenCullFromDisk(announce: false)
     }
 
     func didPickSource(_ url: URL) {
@@ -260,11 +264,35 @@ final class CullSessionModel: ObservableObject {
         guard phase == .idle || phase == .paused || phase == .finished else { return }
         guard var record = lastCull, let root = root(forOpen: record) else { return }
         guard let folder = CullPaths.resolve(root: root, relativeFolder: card.relativeFolder) else { return }
-        let restored = CullRestore.load(runFolder: folder)
-        guard restored.hasCopies else {
-            refreshOpenCullFromDisk(announce: false)
+        if let cached = catalogs[card.relativeFolder], cached.hasCopies {
+            applyShownCard(card, record: &record, folder: folder, restored: cached)
             return
         }
+        let generation = nextDiskGeneration()
+        diskTask = Task.detached(priority: .userInitiated) {
+            let restored = CullRestore.load(runFolder: folder)
+            let counts = ProductionCleaner.counts(runFolder: folder)
+            await MainActor.run {
+                guard generation == self.diskGeneration else { return }
+                guard restored.hasCopies else {
+                    self.refreshOpenCullFromDisk(announce: false)
+                    return
+                }
+                guard var latest = self.lastCull else { return }
+                self.catalogs[card.relativeFolder] = restored
+                self.applyShownCard(card, record: &latest, folder: folder, restored: restored)
+                self.rejectCopyCount = counts.rejects
+                self.productionCopyCount = counts.production
+            }
+        }
+    }
+
+    private func applyShownCard(
+        _ card: OpenableCard,
+        record: inout LastCullRecord,
+        folder: URL,
+        restored: RestoredCull
+    ) {
         record.hasOpenCull = true
         record.openCardFolderName = card.name
         record.openCardNumber = card.isLegacy ? nil : card.number
@@ -274,7 +302,9 @@ final class CullSessionModel: ObservableObject {
         saveLastCull()
         applyRestored(restored, folder: folder, record: record, makeFinished: true)
         status = "Showing \(record.showingTitle)."
-        refreshCardChoices()
+        selectedCardFolder = card.relativeFolder
+        rejectCopyCount = restored.counts.rejects
+        productionCopyCount = restored.counts.t1 + restored.counts.t2 + restored.counts.t3 + restored.counts.rejects
         refreshFieldInventory()
     }
 
@@ -290,6 +320,7 @@ final class CullSessionModel: ObservableObject {
         destinationLabel = url.lastPathComponent
         try? BookmarkStore.save(url, key: BookmarkKey.destination)
         rememberSettings()
+        refreshOpenCullFromDisk(announce: false)
     }
 
     func toggleRun() {
@@ -317,9 +348,6 @@ final class CullSessionModel: ObservableObject {
             }
         } else if phase == .active {
             endBackgroundTask()
-            if !keepsScreenAwake {
-                refreshOpenCullFromDisk(announce: false)
-            }
         }
     }
 
@@ -331,6 +359,7 @@ final class CullSessionModel: ObservableObject {
         errorText = nil
         summary = ""
         pause.clear()
+        _ = nextDiskGeneration()
         guard let root = destinationRoot() else {
             errorText = "Pick a destination folder."
             return
@@ -410,6 +439,8 @@ final class CullSessionModel: ObservableObject {
         t3 = 0
         rejects = 0
         reviewByBucket = [:]
+        reviewURLs = [:]
+        catalogs = [:]
         activeBucket = nil
         viewerMessage = nil
         runFolder = destination
@@ -446,10 +477,10 @@ final class CullSessionModel: ObservableObject {
                     self.phase = .idle
                 }
                 if !dry {
-                    self.refreshCopiedCatalog()
-                    self.refreshCardChoices()
+                    self.refreshOpenCullFromDisk(announce: false)
+                } else {
+                    self.refreshFieldInventory()
                 }
-                self.refreshFieldInventory()
                 self.endBackgroundTask()
             }
         }
@@ -498,11 +529,22 @@ final class CullSessionModel: ObservableObject {
 
     func openViewer(_ bucket: ReviewBucket) {
         guard phase == .paused || phase == .finished, !lastRunWasDry, runFolder != nil else { return }
-        refreshCopiedCatalog()
         let photos = reviewByBucket[bucket] ?? []
         guard !photos.isEmpty else { return }
         viewerMessage = nil
         activeBucket = bucket
+    }
+
+    func reviewPages(for bucket: ReviewBucket) -> [(ReviewPhoto, URL)] {
+        let photos = reviewByBucket[bucket] ?? []
+        let urls = reviewURLs[bucket] ?? []
+        if urls.count == photos.count {
+            return Array(zip(photos, urls))
+        }
+        return photos.compactMap { photo in
+            guard let url = copiedFileURL(for: photo) else { return nil }
+            return (photo, url)
+        }
     }
 
     func closeViewer() {
@@ -523,7 +565,7 @@ final class CullSessionModel: ObservableObject {
         do {
             _ = try CopiedPhotoDeleter.deleteCopy(entry: photo.entry, runFolder: runFolder)
             viewerMessage = nil
-            refreshCopiedCatalog()
+            removeCachedPhoto(photo, from: .rejects)
             refreshFieldInventory()
         } catch {
             viewerMessage = "Couldn't delete that copy. The card was not changed."
@@ -540,9 +582,9 @@ final class CullSessionModel: ObservableObject {
         relocateInFlight = true
         defer { relocateInFlight = false }
         do {
-            _ = try CopiedPhotoMover.relocate(entry: photo.entry, to: bucket, runFolder: runFolder)
+            let updated = try CopiedPhotoMover.relocate(entry: photo.entry, to: bucket, runFolder: runFolder)
             viewerMessage = nil
-            refreshCopiedCatalog()
+            moveCachedPhoto(photo, to: bucket, updated: updated)
             refreshFieldInventory()
         } catch {
             viewerMessage = "Couldn't move that photo. The card was not changed."
@@ -550,36 +592,54 @@ final class CullSessionModel: ObservableObject {
     }
 
     func requestCleanup(_ scope: FieldCleanupScope) {
-        guard cleanupAllowed, let folder = runFolder else { return }
-        let plan = ProductionCleaner.plan(scope: scope, runFolder: folder)
-        cleanupPrompt = CleanupPrompt(scope: scope, plan: plan, runFolder: folder)
+        guard cleanupAllowed, !cleanupInFlight, let folder = runFolder else { return }
+        cleanupInFlight = true
+        Task.detached(priority: .userInitiated) {
+            let plan = ProductionCleaner.plan(scope: scope, runFolder: folder)
+            await MainActor.run {
+                self.cleanupInFlight = false
+                guard self.cleanupAllowed, self.sameFolder(folder, self.runFolder) else { return }
+                self.cleanupPrompt = CleanupPrompt(scope: scope, plan: plan, runFolder: folder)
+            }
+        }
     }
 
     func performCleanup(_ prompt: CleanupPrompt) {
         cleanupPrompt = nil
-        do {
-            let result = try ProductionCleaner.perform(prompt.plan, runFolder: prompt.runFolder)
-            if sameFolder(prompt.runFolder, runFolder) {
-                if prompt.scope == .productionCopies, result.manifestReset {
-                    activeBucket = nil
+        guard !cleanupInFlight else { return }
+        cleanupInFlight = true
+        status = prompt.scope == .rejects ? "Clearing reject copies…" : "Deleting production copies…"
+        Task.detached(priority: .userInitiated) {
+            do {
+                let result = try ProductionCleaner.perform(prompt.plan, runFolder: prompt.runFolder)
+                await MainActor.run {
+                    self.cleanupInFlight = false
+                    if self.sameFolder(prompt.runFolder, self.runFolder) {
+                        if prompt.scope == .productionCopies, result.manifestReset {
+                            self.activeBucket = nil
+                        }
+                    }
+                    self.refreshOpenCullFromDisk(announce: false)
+                    let size = ProductionCleaner.formatBytes(result.freedBytes)
+                    switch prompt.scope {
+                    case .rejects:
+                        self.status = "Cleared \(result.deletedCount) reject copies (\(size) freed). Your SD card is untouched."
+                    case .productionCopies:
+                        self.status = "Deleted \(result.deletedCount) production copies (\(size) freed). The next race starts fresh. Your SD card is untouched."
+                    }
+                    if result.failedCount > 0 {
+                        self.errorText = "\(result.failedCount) copies could not be removed. The card was not changed."
+                    } else {
+                        self.errorText = nil
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    self.cleanupInFlight = false
+                    self.errorText = "Couldn't clean up those copies. The card was not changed."
+                    self.refreshOpenCullFromDisk(announce: false)
                 }
             }
-            refreshOpenCullFromDisk(announce: false)
-            let size = ProductionCleaner.formatBytes(result.freedBytes)
-            switch prompt.scope {
-            case .rejects:
-                status = "Cleared \(result.deletedCount) reject copies (\(size) freed). Your SD card is untouched."
-            case .productionCopies:
-                status = "Deleted \(result.deletedCount) production copies (\(size) freed). The next race starts fresh. Your SD card is untouched."
-            }
-            if result.failedCount > 0 {
-                errorText = "\(result.failedCount) copies could not be removed. The card was not changed."
-            } else {
-                errorText = nil
-            }
-        } catch {
-            errorText = "Couldn't clean up those copies. The card was not changed."
-            refreshOpenCullFromDisk(announce: false)
         }
     }
 
@@ -605,39 +665,20 @@ final class CullSessionModel: ObservableObject {
         return "Couldn't open that folder in Files. Open the Files app and go to \(place)."
     }
 
-    private func refreshCopiedCatalog() {
-        guard let runFolder, !lastRunWasDry else {
-            reviewByBucket = [:]
-            return
-        }
-        let restored = CullRestore.load(runFolder: runFolder)
-        guard restored.hasCopies else {
-            reviewByBucket = [:]
-            t1 = 0
-            t2 = 0
-            t3 = 0
-            rejects = 0
-            if !reconciling && phase != .scanning && phase != .running && phase != .pausing {
-                refreshOpenCullFromDisk(announce: false)
-            }
-            return
-        }
-        reviewByBucket = restored.photos
-        t1 = restored.counts.t1
-        t2 = restored.counts.t2
-        t3 = restored.counts.t3
-        rejects = restored.counts.rejects
-    }
-
     private func refreshFieldInventory() {
         guard cleanupAllowed, let folder = runFolder else {
             rejectCopyCount = 0
             productionCopyCount = 0
             return
         }
-        let counts = ProductionCleaner.counts(runFolder: folder)
-        rejectCopyCount = counts.rejects
-        productionCopyCount = counts.production
+        Task.detached(priority: .utility) {
+            let counts = ProductionCleaner.counts(runFolder: folder)
+            await MainActor.run {
+                guard self.sameFolder(folder, self.runFolder) else { return }
+                self.rejectCopyCount = counts.rejects
+                self.productionCopyCount = counts.production
+            }
+        }
     }
 
     private func destinationRoot() -> URL? {
@@ -801,11 +842,8 @@ final class CullSessionModel: ObservableObject {
     }
 
     private func refreshOpenCullFromDisk(announce: Bool) {
-        guard !reconciling else { return }
         guard phase == .idle || phase == .paused || phase == .finished else { return }
-        reconciling = true
-        defer { reconciling = false }
-        var record = lastCull ?? .empty
+        let record = lastCull ?? .empty
         guard let openRoot = root(forOpen: record) else {
             if announce {
                 status = "The last cull’s folder isn’t available."
@@ -813,49 +851,52 @@ final class CullSessionModel: ObservableObject {
             return
         }
         let boundRoot = root(forBound: record)
-        var reconciled = LastCullLibrary.reconcile(
-            record: record,
-            destinationRoot: openRoot,
-            boundRoot: boundRoot
-        )
-        if reconciled.folder == nil || !reconciled.record.hasOpenCull,
-           let formRoot = destinationRoot(),
-           let adopted = LastCullLibrary.recordOpeningLatest(
-               raceName: raceName,
-               destinationRoot: formRoot,
-               usesDefaultDestination: useDefaultDestination,
-               existing: reconciled.record
-           ) {
-            reconciled = LastCullLibrary.reconcile(
-                record: adopted,
-                destinationRoot: formRoot,
-                boundRoot: root(forBound: adopted)
+        let formRoot = destinationRoot()
+        let race = raceName
+        let usesDefault = useDefaultDestination
+        let generation = nextDiskGeneration()
+        diskTask = Task.detached(priority: .userInitiated) {
+            let snapshot = LastCullLibrary.loadOpenSnapshot(
+                record: record,
+                raceName: race,
+                openRoot: openRoot,
+                boundRoot: boundRoot,
+                formRoot: formRoot,
+                usesDefaultDestination: usesDefault
             )
+            await MainActor.run {
+                guard generation == self.diskGeneration else { return }
+                guard self.phase == .idle || self.phase == .paused || self.phase == .finished else { return }
+                self.applySnapshot(snapshot, announce: announce)
+            }
         }
-        record = reconciled.record
-        if record.hasOpenCull || !record.boundSourcePath.isEmpty {
-            lastCull = record
-            saveLastCull()
-        } else {
+    }
+
+    private func applySnapshot(_ snapshot: OpenCullSnapshot, announce: Bool) {
+        catalogs = snapshot.catalogs
+        if snapshot.shouldClearStore {
             lastCull = nil
             try? LastCullStore.clear(directory: supportDirectory())
+        } else {
+            lastCull = snapshot.record
+            saveLastCull()
         }
-        if let folder = reconciled.folder, record.hasOpenCull {
-            let restored = CullRestore.load(runFolder: folder)
+        if let folder = snapshot.folder, snapshot.record.hasOpenCull {
             let wasPaused = phase == .paused
-            applyRestored(restored, folder: folder, record: record, makeFinished: !wasPaused)
+            applyRestored(snapshot.restored, folder: folder, record: snapshot.record, makeFinished: !wasPaused)
+            cardChoices = snapshot.cards
+            rejectCopyCount = snapshot.fieldCounts.rejects
+            productionCopyCount = snapshot.fieldCounts.production
             if announce {
                 if sourceURL == nil {
                     status = "Last cull is open. Tap T1, T2, T3, or Rejects."
                 } else {
-                    status = "Showing \(record.showingTitle)."
+                    status = "Showing \(snapshot.record.showingTitle)."
                 }
             }
         } else {
             clearOpenViewer()
         }
-        refreshCardChoices()
-        refreshFieldInventory()
     }
 
     private func applyRestored(_ restored: RestoredCull, folder: URL, record: LastCullRecord, makeFinished: Bool) {
@@ -867,6 +908,7 @@ final class CullSessionModel: ObservableObject {
         lastRunWasDry = false
         if makeFinished { phase = .finished }
         reviewByBucket = restored.photos
+        reviewURLs = restored.urls
         t1 = restored.counts.t1
         t2 = restored.counts.t2
         t3 = restored.counts.t3
@@ -891,30 +933,90 @@ final class CullSessionModel: ObservableObject {
         t3 = 0
         rejects = 0
         reviewByBucket = [:]
+        reviewURLs = [:]
+        catalogs = [:]
         showingCull = ""
         cardChoices = []
         selectedCardFolder = ""
         activeBucket = nil
         viewerMessage = nil
+        rejectCopyCount = 0
+        productionCopyCount = 0
     }
 
-    private func refreshCardChoices() {
-        guard let record = lastCull, record.hasOpenCull, let root = root(forOpen: record) else {
-            cardChoices = []
-            return
+    private func nextDiskGeneration() -> Int {
+        diskGeneration += 1
+        diskTask?.cancel()
+        return diskGeneration
+    }
+
+    private func removeCachedPhoto(_ photo: ReviewPhoto, from bucket: ReviewBucket) {
+        var photos = reviewByBucket[bucket] ?? []
+        guard let index = photos.firstIndex(where: { $0.id == photo.id }) else { return }
+        photos.remove(at: index)
+        reviewByBucket[bucket] = photos
+        var urls = reviewURLs[bucket] ?? []
+        if urls.indices.contains(index) {
+            urls.remove(at: index)
+            reviewURLs[bucket] = urls
         }
-        guard let open = CullPaths.resolve(root: root, relativeFolder: record.openRelativeFolder) else {
-            cardChoices = []
-            return
+        recountFromCatalog()
+        storeCatalogForOpenCard()
+    }
+
+    private func moveCachedPhoto(_ photo: ReviewPhoto, to bucket: ReviewBucket, updated: ManifestEntry) {
+        guard let from = ReviewCatalog.bucket(of: photo.entry) else { return }
+        var urlByID: [String: URL] = [:]
+        for group in ReviewBucket.allCases {
+            let photos = reviewByBucket[group] ?? []
+            let urls = reviewURLs[group] ?? []
+            for (item, url) in zip(photos, urls) {
+                urlByID[item.id] = url
+            }
         }
-        let raceFolder: URL
-        if record.openCardNumber != nil && !record.openIsLegacy {
-            raceFolder = open.deletingLastPathComponent()
-        } else {
-            raceFolder = open
+        var source = reviewByBucket[from] ?? []
+        if let index = source.firstIndex(where: { $0.id == photo.id }) {
+            source.remove(at: index)
+            reviewByBucket[from] = source
+            reviewURLs[from] = source.compactMap { urlByID[$0.id] }
         }
-        cardChoices = LastCullLibrary.openableCards(in: raceFolder, destinationRoot: root)
-        selectedCardFolder = record.openRelativeFolder
+        let moved = ReviewPhoto(entry: updated)
+        var destination = reviewByBucket[bucket] ?? []
+        destination.append(moved)
+        destination.sort { lhs, rhs in
+            let order = lhs.copiedFilename.localizedStandardCompare(rhs.copiedFilename)
+            if order == .orderedSame { return lhs.id < rhs.id }
+            return order == .orderedAscending
+        }
+        reviewByBucket[bucket] = destination
+        if let folder = runFolder,
+           let url = RunFolderPaths.fileURL(runFolder: folder, relativePath: updated.destinationRelativePath) {
+            urlByID[moved.id] = url
+        }
+        reviewURLs[bucket] = destination.compactMap { urlByID[$0.id] }
+        recountFromCatalog()
+        storeCatalogForOpenCard()
+    }
+
+    private func recountFromCatalog() {
+        t1 = reviewByBucket[.t1]?.count ?? 0
+        t2 = reviewByBucket[.t2]?.count ?? 0
+        t3 = reviewByBucket[.t3]?.count ?? 0
+        rejects = reviewByBucket[.rejects]?.count ?? 0
+    }
+
+    private func storeCatalogForOpenCard() {
+        guard !selectedCardFolder.isEmpty || runFolder != nil else { return }
+        let restored = RestoredCull(
+            counts: TierCounts(t1: t1, t2: t2, t3: t3, rejects: rejects),
+            photos: reviewByBucket,
+            urls: reviewURLs,
+            hasCopies: t1 + t2 + t3 + rejects > 0
+        )
+        catalogs[selectedCardFolder] = restored
+        if !restored.hasCopies {
+            refreshOpenCullFromDisk(announce: false)
+        }
     }
 
     private func root(forOpen record: LastCullRecord) -> URL? {

@@ -40,15 +40,19 @@ struct RootView: View {
             .padding(.top, 16)
             .padding(.bottom, 8)
 
-            Group {
-                switch section {
-                case .run:
-                    RunView(model: session)
-                case .train:
-                    TrainView(model: training)
-                case .thresholds:
-                    ConfigView()
-                }
+            ZStack {
+                RunView(model: session)
+                    .opacity(section == .run ? 1 : 0)
+                    .allowsHitTesting(section == .run)
+                    .accessibilityHidden(section != .run)
+                TrainView(model: training)
+                    .opacity(section == .train ? 1 : 0)
+                    .allowsHitTesting(section == .train)
+                    .accessibilityHidden(section != .train)
+                ConfigView()
+                    .opacity(section == .thresholds ? 1 : 0)
+                    .allowsHitTesting(section == .thresholds)
+                    .accessibilityHidden(section != .thresholds)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

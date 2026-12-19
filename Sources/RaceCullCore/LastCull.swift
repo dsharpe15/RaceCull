@@ -117,45 +117,119 @@ public enum LastCullStore {
 public struct RestoredCull: Equatable, Sendable {
     public var counts: TierCounts
     public var photos: [ReviewBucket: [ReviewPhoto]]
+    public var urls: [ReviewBucket: [URL]]
     public var hasCopies: Bool
 
-    public init(counts: TierCounts, photos: [ReviewBucket: [ReviewPhoto]], hasCopies: Bool) {
+    public init(
+        counts: TierCounts,
+        photos: [ReviewBucket: [ReviewPhoto]],
+        urls: [ReviewBucket: [URL]] = [:],
+        hasCopies: Bool
+    ) {
         self.counts = counts
         self.photos = photos
+        self.urls = urls
         self.hasCopies = hasCopies
     }
 
-    public static let empty = RestoredCull(counts: TierCounts(), photos: [:], hasCopies: false)
+    public static let empty = RestoredCull(counts: TierCounts(), photos: [:], urls: [:], hasCopies: false)
+}
+
+/// Copied JPEGs still sitting in T1, T2, T3, and Rejects. Built with one directory walk.
+public enum CopiedJPEGIndex {
+    public static let productionFolders = ["T1", "T2", "T3", "Rejects"]
+
+    /// Lowercased relative paths of regular JPEG files. Symlinks are skipped.
+    public static func relativePaths(runFolder: URL, fileManager: FileManager = .default) -> Set<String> {
+        var found = Set<String>()
+        let names = (try? fileManager.contentsOfDirectory(atPath: runFolder.path)) ?? []
+        for folder in productionFolders {
+            guard let match = names.first(where: { $0.caseInsensitiveCompare(folder) == .orderedSame }) else { continue }
+            let directory = runFolder.appendingPathComponent(match, isDirectory: true)
+            if isSymbolicLink(directory, fileManager: fileManager) { continue }
+            var isDirectory: ObjCBool = false
+            guard fileManager.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+                continue
+            }
+            walk(
+                directory: directory,
+                relative: match,
+                depth: 0,
+                fileManager: fileManager,
+                into: &found
+            )
+        }
+        return found
+    }
+
+    public static func contains(_ relativePath: String, in paths: Set<String>) -> Bool {
+        paths.contains(relativePath.lowercased())
+    }
+
+    private static func walk(
+        directory: URL,
+        relative: String,
+        depth: Int,
+        fileManager: FileManager,
+        into found: inout Set<String>
+    ) {
+        if depth > 12 { return }
+        guard let names = try? fileManager.contentsOfDirectory(atPath: directory.path) else { return }
+        for name in names where !name.hasPrefix(".") {
+            let relativePath = relative + "/" + name
+            guard RunFolderPaths.isSafeRelative(relativePath) else { continue }
+            let joined = directory.appendingPathComponent(name)
+            if isSymbolicLink(joined, fileManager: fileManager) { continue }
+            var isDirectory: ObjCBool = false
+            guard fileManager.fileExists(atPath: joined.path, isDirectory: &isDirectory) else { continue }
+            if isDirectory.boolValue {
+                walk(
+                    directory: joined,
+                    relative: relativePath,
+                    depth: depth + 1,
+                    fileManager: fileManager,
+                    into: &found
+                )
+                continue
+            }
+            guard DestinationLayout.isJPEG(filename: name) else { continue }
+            found.insert(relativePath.lowercased())
+        }
+    }
+
+    private static func isSymbolicLink(_ url: URL, fileManager: FileManager) -> Bool {
+        (try? fileManager.destinationOfSymbolicLink(atPath: url.path)) != nil
+    }
 }
 
 public enum CullRestore {
     /// Manifest rows whose copied JPEG is still in this folder. Dry-run rows and deleted copies are left out.
+    /// Folder contents are listed once, so a few thousand copies do not each hit the disk.
     public static func load(runFolder: URL, fileManager: FileManager = .default) -> RestoredCull {
         let manifestURL = RunFolderPaths.manifestURL(runFolder: runFolder)
         let store = (try? ManifestStore.load(from: manifestURL)) ?? ManifestStore()
+        let present = CopiedJPEGIndex.relativePaths(runFolder: runFolder, fileManager: fileManager)
         let visible = store.entries.filter { entry in
-            fileStillThere(entry, runFolder: runFolder, fileManager: fileManager)
+            ReviewCatalog.isCopied(entry) && CopiedJPEGIndex.contains(entry.destinationRelativePath, in: present)
         }
         var photos: [ReviewBucket: [ReviewPhoto]] = [:]
+        var urls: [ReviewBucket: [URL]] = [:]
         for bucket in ReviewBucket.allCases {
-            photos[bucket] = ReviewCatalog.photos(in: bucket, entries: visible)
+            let grouped = ReviewCatalog.photos(in: bucket, entries: visible)
+            photos[bucket] = grouped
+            urls[bucket] = grouped.compactMap { photo in
+                let path = photo.entry.destinationRelativePath
+                guard RunFolderPaths.isSafeRelative(path) else { return nil }
+                var url = runFolder
+                for part in path.split(separator: "/") {
+                    url.appendPathComponent(String(part))
+                }
+                return url
+            }
         }
         let counts = ReviewCatalog.counts(entries: visible)
         let hasCopies = counts.t1 + counts.t2 + counts.t3 + counts.rejects > 0
-        return RestoredCull(counts: counts, photos: photos, hasCopies: hasCopies)
-    }
-
-    private static func fileStillThere(_ entry: ManifestEntry, runFolder: URL, fileManager: FileManager) -> Bool {
-        guard ReviewCatalog.isCopied(entry) else { return false }
-        guard let url = RunFolderPaths.fileURL(runFolder: runFolder, relativePath: entry.destinationRelativePath) else {
-            return false
-        }
-        if (try? fileManager.destinationOfSymbolicLink(atPath: url.path)) != nil { return false }
-        var isDirectory: ObjCBool = false
-        guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
-            return false
-        }
-        return true
+        return RestoredCull(counts: counts, photos: photos, urls: urls, hasCopies: hasCopies)
     }
 }
 
@@ -187,24 +261,57 @@ public struct ReconciledCull: Equatable, Sendable {
     }
 }
 
+/// Everything the Run screen needs after one background pass over the last cull.
+public struct OpenCullSnapshot: Equatable, Sendable {
+    public var record: LastCullRecord
+    public var folder: URL?
+    public var restored: RestoredCull
+    public var cards: [OpenableCard]
+    public var catalogs: [String: RestoredCull]
+    public var fieldCounts: FieldCopyCounts
+    public var shouldClearStore: Bool
+
+    public init(
+        record: LastCullRecord,
+        folder: URL?,
+        restored: RestoredCull,
+        cards: [OpenableCard],
+        catalogs: [String: RestoredCull],
+        fieldCounts: FieldCopyCounts,
+        shouldClearStore: Bool
+    ) {
+        self.record = record
+        self.folder = folder
+        self.restored = restored
+        self.cards = cards
+        self.catalogs = catalogs
+        self.fieldCounts = fieldCounts
+        self.shouldClearStore = shouldClearStore
+    }
+
+    public static let empty = OpenCullSnapshot(
+        record: .empty,
+        folder: nil,
+        restored: .empty,
+        cards: [],
+        catalogs: [:],
+        fieldCounts: FieldCopyCounts(),
+        shouldClearStore: true
+    )
+}
+
 public enum LastCullLibrary {
     public static func openableCards(
         in raceFolder: URL,
         destinationRoot: URL,
         fileManager: FileManager = .default
     ) -> [OpenableCard] {
-        CardFolders.list(in: raceFolder, fileManager: fileManager).compactMap { info in
-            let restored = CullRestore.load(runFolder: info.url, fileManager: fileManager)
-            guard restored.hasCopies else { return nil }
-            guard let relative = CullPaths.relativePath(from: destinationRoot, to: info.url) else { return nil }
-            return OpenableCard(
-                name: info.name,
-                number: info.number,
-                isLegacy: info.isLegacy,
-                relativeFolder: relative,
-                counts: restored.counts
-            )
-        }
+        openableCards(
+            in: raceFolder,
+            destinationRoot: destinationRoot,
+            fileManager: fileManager,
+            restored: { CullRestore.load(runFolder: $0, fileManager: fileManager) }
+        )
     }
 
     /// Highest card number that still has copies. This is the cull a relaunch opens when the saved one is gone.
@@ -213,9 +320,12 @@ public enum LastCullLibrary {
         destinationRoot: URL,
         fileManager: FileManager = .default
     ) -> OpenableCard? {
-        openableCards(in: raceFolder, destinationRoot: destinationRoot, fileManager: fileManager).max { lhs, rhs in
-            rank(lhs) < rank(rhs)
-        }
+        latestOpenable(
+            in: raceFolder,
+            destinationRoot: destinationRoot,
+            fileManager: fileManager,
+            restored: { CullRestore.load(runFolder: $0, fileManager: fileManager) }
+        )
     }
 
     /// Drops a wiped or deleted open folder. If another card of that race still has copies, that card becomes the open one.
@@ -225,6 +335,78 @@ public enum LastCullLibrary {
         destinationRoot: URL,
         boundRoot: URL? = nil,
         fileManager: FileManager = .default
+    ) -> ReconciledCull {
+        reconcile(
+            record: record,
+            destinationRoot: destinationRoot,
+            boundRoot: boundRoot,
+            fileManager: fileManager,
+            restored: { CullRestore.load(runFolder: $0, fileManager: fileManager) }
+        )
+    }
+
+    /// Opens the newest card that still has copies when nothing is currently open.
+    /// A saved source binding is left as it is, so a new card still has to be confirmed.
+    /// Returns nil when this race has nothing left to show, or when a cull is already open.
+    public static func recordOpeningLatest(
+        raceName: String,
+        destinationRoot: URL,
+        usesDefaultDestination: Bool,
+        existing: LastCullRecord = .empty,
+        fileManager: FileManager = .default
+    ) -> LastCullRecord? {
+        recordOpeningLatest(
+            raceName: raceName,
+            destinationRoot: destinationRoot,
+            usesDefaultDestination: usesDefaultDestination,
+            existing: existing,
+            fileManager: fileManager,
+            restored: { CullRestore.load(runFolder: $0, fileManager: fileManager) }
+        )
+    }
+
+    private static func openableCards(
+        in raceFolder: URL,
+        destinationRoot: URL,
+        fileManager: FileManager,
+        restored: (URL) -> RestoredCull
+    ) -> [OpenableCard] {
+        CardFolders.list(in: raceFolder, fileManager: fileManager).compactMap { info in
+            let loaded = restored(info.url)
+            guard loaded.hasCopies else { return nil }
+            guard let relative = CullPaths.relativePath(from: destinationRoot, to: info.url) else { return nil }
+            return OpenableCard(
+                name: info.name,
+                number: info.number,
+                isLegacy: info.isLegacy,
+                relativeFolder: relative,
+                counts: loaded.counts
+            )
+        }
+    }
+
+    private static func latestOpenable(
+        in raceFolder: URL,
+        destinationRoot: URL,
+        fileManager: FileManager,
+        restored: (URL) -> RestoredCull
+    ) -> OpenableCard? {
+        openableCards(
+            in: raceFolder,
+            destinationRoot: destinationRoot,
+            fileManager: fileManager,
+            restored: restored
+        ).max { lhs, rhs in
+            rank(lhs) < rank(rhs)
+        }
+    }
+
+    private static func reconcile(
+        record: LastCullRecord,
+        destinationRoot: URL,
+        boundRoot: URL?,
+        fileManager: FileManager,
+        restored: (URL) -> RestoredCull
     ) -> ReconciledCull {
         var record = record
         record = clearedBindingIfFolderGone(
@@ -240,13 +422,18 @@ public enum LastCullLibrary {
         }
 
         let openExists = CardFolders.isRealDirectory(openURL, fileManager: fileManager)
-        if openExists, CullRestore.load(runFolder: openURL, fileManager: fileManager).hasCopies {
+        if openExists, restored(openURL).hasCopies {
             return ReconciledCull(record: record, folder: openURL)
         }
 
         let raceFolder = raceFolder(forOpenURL: openURL, record: record)
         if CardFolders.isRealDirectory(raceFolder, fileManager: fileManager),
-           let latest = latestOpenable(in: raceFolder, destinationRoot: destinationRoot, fileManager: fileManager),
+           let latest = latestOpenable(
+               in: raceFolder,
+               destinationRoot: destinationRoot,
+               fileManager: fileManager,
+               restored: restored
+           ),
            let folder = CullPaths.resolve(root: destinationRoot, relativeFolder: latest.relativeFolder) {
             record.hasOpenCull = true
             record.openCardFolderName = latest.name
@@ -264,19 +451,22 @@ public enum LastCullLibrary {
         return ReconciledCull(record: record, folder: nil)
     }
 
-    /// Opens the newest card that still has copies when nothing is currently open.
-    /// A saved source binding is left as it is, so a new card still has to be confirmed.
-    /// Returns nil when this race has nothing left to show, or when a cull is already open.
-    public static func recordOpeningLatest(
+    private static func recordOpeningLatest(
         raceName: String,
         destinationRoot: URL,
         usesDefaultDestination: Bool,
-        existing: LastCullRecord = .empty,
-        fileManager: FileManager = .default
+        existing: LastCullRecord,
+        fileManager: FileManager,
+        restored: (URL) -> RestoredCull
     ) -> LastCullRecord? {
         if existing.hasOpenCull { return nil }
         let raceFolder = DestinationLayout.runFolder(in: destinationRoot, eventName: raceName)
-        guard let latest = latestOpenable(in: raceFolder, destinationRoot: destinationRoot, fileManager: fileManager) else {
+        guard let latest = latestOpenable(
+            in: raceFolder,
+            destinationRoot: destinationRoot,
+            fileManager: fileManager,
+            restored: restored
+        ) else {
             return nil
         }
         var record = existing
@@ -295,6 +485,99 @@ public enum LastCullLibrary {
     /// A full wipe returns nil for the open cull; the caller still reconciles so a sibling card can take over.
     public static func stillOpenAfterCleanup(runFolder: URL, fileManager: FileManager = .default) -> Bool {
         CullRestore.load(runFolder: runFolder, fileManager: fileManager).hasCopies
+    }
+
+    /// One disk pass for launch, cleanup, and card switches. Each card folder is read once.
+    public static func loadOpenSnapshot(
+        record: LastCullRecord,
+        raceName: String,
+        openRoot: URL,
+        boundRoot: URL?,
+        formRoot: URL?,
+        usesDefaultDestination: Bool,
+        fileManager: FileManager = .default
+    ) -> OpenCullSnapshot {
+        var cache: [String: RestoredCull] = [:]
+        func restored(at folder: URL) -> RestoredCull {
+            let key = folder.standardizedFileURL.path
+            if let cached = cache[key] { return cached }
+            let loaded = CullRestore.load(runFolder: folder, fileManager: fileManager)
+            cache[key] = loaded
+            return loaded
+        }
+
+        var reconciled = reconcile(
+            record: record,
+            destinationRoot: openRoot,
+            boundRoot: boundRoot,
+            fileManager: fileManager,
+            restored: restored(at:)
+        )
+        if reconciled.folder == nil || !reconciled.record.hasOpenCull,
+           let formRoot,
+           let adopted = recordOpeningLatest(
+               raceName: raceName,
+               destinationRoot: formRoot,
+               usesDefaultDestination: usesDefaultDestination,
+               existing: reconciled.record,
+               fileManager: fileManager,
+               restored: restored(at:)
+           ) {
+            reconciled = reconcile(
+                record: adopted,
+                destinationRoot: formRoot,
+                boundRoot: boundRoot ?? formRoot,
+                fileManager: fileManager,
+                restored: restored(at:)
+            )
+        }
+
+        let record = reconciled.record
+        let shouldClearStore = !(record.hasOpenCull || !record.boundSourcePath.isEmpty)
+        guard let folder = reconciled.folder, record.hasOpenCull else {
+            return OpenCullSnapshot(
+                record: record,
+                folder: nil,
+                restored: .empty,
+                cards: [],
+                catalogs: [:],
+                fieldCounts: FieldCopyCounts(),
+                shouldClearStore: shouldClearStore
+            )
+        }
+
+        let restoredCull = restored(at: folder)
+        let raceFolder: URL
+        if record.openCardNumber != nil && !record.openIsLegacy {
+            raceFolder = folder.deletingLastPathComponent()
+        } else {
+            raceFolder = folder
+        }
+        let cards = openableCards(
+            in: raceFolder,
+            destinationRoot: openRoot,
+            fileManager: fileManager,
+            restored: restored(at:)
+        )
+        var catalogs: [String: RestoredCull] = [:]
+        for card in cards {
+            if let cardFolder = CullPaths.resolve(root: openRoot, relativeFolder: card.relativeFolder) {
+                catalogs[card.relativeFolder] = restored(at: cardFolder)
+            }
+        }
+        if catalogs[record.openRelativeFolder] == nil {
+            catalogs[record.openRelativeFolder] = restoredCull
+        }
+        let fieldCounts = ProductionCleaner.counts(runFolder: folder, fileManager: fileManager)
+        return OpenCullSnapshot(
+            record: record,
+            folder: folder,
+            restored: restoredCull,
+            cards: cards,
+            catalogs: catalogs,
+            fieldCounts: fieldCounts,
+            shouldClearStore: shouldClearStore
+        )
     }
 
     private static func raceFolder(forOpenURL openURL: URL, record: LastCullRecord) -> URL {
