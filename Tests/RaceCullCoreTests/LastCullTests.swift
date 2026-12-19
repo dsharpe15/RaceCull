@@ -26,6 +26,8 @@ final class LastCullTests: XCTestCase {
         XCTAssertEqual(restored.photos[.rejects]?.map(\.copiedFilename), ["DSC00004.JPG"])
         XCTAssertEqual(restored.photos[.t2], [])
         XCTAssertEqual(restored.photos[.t3], [])
+        XCTAssertEqual(restored.urls[.t1]?.map(\.lastPathComponent), ["DSC00001.JPG"])
+        XCTAssertEqual(restored.urls[.rejects]?.map(\.lastPathComponent), ["DSC00004.JPG"])
 
         let relative = try XCTUnwrap(CullPaths.relativePath(from: fixture.root, to: card))
         var record = LastCullRecord.empty
@@ -199,6 +201,58 @@ final class LastCullTests: XCTestCase {
         XCTAssertEqual(reconciled.record.boundSourcePath, "")
         XCTAssertEqual(reconciled.record.openRelativeFolder, "")
         XCTAssertTrue(FileManager.default.fileExists(atPath: race.path))
+    }
+
+    func testRestoreIgnoresSymlinksAndSnapshotReadsEachCardOnce() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let race = DestinationLayout.runFolder(in: fixture.root, eventName: "Philly")
+        let card1 = try CardFolders.create(in: race, number: 1)
+        let card2 = try CardFolders.create(in: race, number: 2)
+        let keeper = try fixture.write("keep", to: "Philly/Card 1/T1/DSC00001.JPG")
+        _ = try fixture.write("two", to: "Philly/Card 2/T2/DSC00002.JPG")
+        let outside = try fixture.write("outside", to: "outside/DSC00003.JPG")
+        try FileManager.default.createSymbolicLink(
+            at: card2.appendingPathComponent("T3/DSC00003.JPG"),
+            withDestinationURL: outside
+        )
+        try fixture.writeManifest(card1, entries: [
+            entry(name: "DSC00001.JPG", tier: "T1", reason: "", path: "T1/DSC00001.JPG", dryRun: false)
+        ])
+        try fixture.writeManifest(card2, entries: [
+            entry(name: "DSC00002.JPG", tier: "T2", reason: "", path: "T2/DSC00002.JPG", dryRun: false),
+            entry(name: "DSC00003.JPG", tier: "T3", reason: "", path: "T3/DSC00003.JPG", dryRun: false)
+        ])
+
+        let restored = CullRestore.load(runFolder: card2)
+        XCTAssertEqual(restored.counts, TierCounts(t1: 0, t2: 1, t3: 0, rejects: 0))
+        XCTAssertEqual(restored.photos[.t2]?.map(\.copiedFilename), ["DSC00002.JPG"])
+        XCTAssertEqual(try Data(contentsOf: keeper), Data("keep".utf8))
+        XCTAssertEqual(try Data(contentsOf: outside), Data("outside".utf8))
+
+        let card2Relative = try XCTUnwrap(CullPaths.relativePath(from: fixture.root, to: card2))
+        var record = LastCullRecord.empty
+        record.hasOpenCull = true
+        record.openRaceName = "Philly"
+        record.openCardFolderName = "Card 2"
+        record.openCardNumber = 2
+        record.openRelativeFolder = card2Relative
+        let snapshot = LastCullLibrary.loadOpenSnapshot(
+            record: record,
+            raceName: "Philly",
+            openRoot: fixture.root,
+            boundRoot: fixture.root,
+            formRoot: fixture.root,
+            usesDefaultDestination: true
+        )
+        XCTAssertEqual(snapshot.folder?.lastPathComponent, "Card 2")
+        XCTAssertEqual(snapshot.cards.map(\.name), ["Card 1", "Card 2"])
+        XCTAssertEqual(snapshot.restored.counts.t2, 1)
+        XCTAssertEqual(snapshot.catalogs[card2Relative]?.counts.t2, 1)
+        let card1Relative = try XCTUnwrap(CullPaths.relativePath(from: fixture.root, to: card1))
+        XCTAssertEqual(snapshot.catalogs[card1Relative]?.counts.t1, 1)
+        XCTAssertEqual(snapshot.fieldCounts.production, 1)
+        XCTAssertFalse(snapshot.shouldClearStore)
     }
 
     func testLatestUnwipedCardWinsWhenTheSavedOneIsEmpty() throws {
