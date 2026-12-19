@@ -426,7 +426,7 @@ public enum CopiedPhotoDeleter {
     }
 }
 
-private func appendManifestEntry(_ entry: ManifestEntry, runFolder: URL) throws {
+func appendManifestEntry(_ entry: ManifestEntry, runFolder: URL) throws {
     let appender = try LineAppender(creatingAt: RunFolderPaths.manifestURL(runFolder: runFolder))
     try appender.append(entry)
     try appender.close()

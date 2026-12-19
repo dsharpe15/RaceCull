@@ -7,93 +7,34 @@ public enum PhotoAnalyzer {
             highlightCutoff: config.highlightCutoff,
             shadowCutoff: config.shadowCutoff
         )
-        let primary = faces.max { $0.boundingBox.area < $1.boundingBox.area }
-        let faceBox = primary?.boundingBox
-        let edgeCut = faceBox.map { isEdgeCut($0, margin: config.edgeMargin) } ?? false
-        let blocked = primary.map(isBlocked) ?? false
-        let tiny = (faceBox?.area ?? 0) < config.usableFaceMinArea
-
-        // Measure the runner even when the face is too small for T1/T2.
-        // The central band is only the fallback when the face is missing or cut off.
-        let subject: SubjectMask
-        if let faceBox, !edgeCut {
-            subject = .rectangle(faceBox.expanded(by: 1.7).clampedToUnitSquare())
-        } else {
-            subject = .centralBand
-        }
-        let sharpness = Sharpness.measure(
-            image: image,
-            columns: config.gridColumns,
-            rows: config.gridRows,
-            subject: subject
-        )
-        let misfire = ExposureMeter.misfireScore(
-            sharpest: sharpness.sharpest,
-            sharpMinimum: config.t3MinSharpestTile,
-            stdDev: exposure.stdDev,
-            mean: exposure.mean
-        )
-
-        var faceSharpness = 0.0
-        var frontal = 0.0
-        var bothEyes = false
-        var faceSize = 0.0
-        var faceExposure = 0.0
-        var yawDegrees: Double?
-        var rollDegrees: Double?
-        var notes: [String] = []
-
-        if let primary, let faceBox {
-            faceSize = faceBox.area
-            let faceLuma = ExposureMeter.meanLuma(image: image, rect: faceBox)
-            faceExposure = ExposureMeter.faceExposureGoodness(faceLuma)
-            let faceLap = Sharpness.faceVariance(image: image, rect: faceBox)
-            if let quality = primary.captureQuality {
-                faceSharpness = MathSupport.clamp(quality)
-            } else {
-                faceSharpness = MathSupport.clamp(faceLap / max(config.sharpSaturation, 1))
-            }
-            yawDegrees = primary.yawRadians.map { $0 * 180 / .pi }
-            rollDegrees = primary.rollRadians.map { $0 * 180 / .pi }
-            frontal = frontalScore(yawRadians: primary.yawRadians, rollRadians: primary.rollRadians)
-            bothEyes = eyesAreOpen(primary.landmarks, minimumAspect: config.eyeMinAspect)
-            if tiny { notes.append("tiny_face") }
-            if edgeCut { notes.append("edge_cut") }
-            if blocked { notes.append("blocked") }
-            if bothEyes && frontal > 0.6 {
-                notes.append("looking")
-            } else if !bothEyes {
-                notes.append("eyes_not_toward_camera")
-            }
-            if let yawDegrees, abs(yawDegrees) > config.t1MaxYawDegrees {
-                notes.append("not_frontal")
-            }
-        } else {
-            notes.append("no_face")
+        guard !faces.isEmpty else {
+            return features(
+                image: image,
+                face: nil,
+                exposure: exposure,
+                faceCount: 0,
+                config: config
+            )
         }
 
-        return PhotoFeatures(
-            faceFound: primary != nil,
-            faceSharpness: faceSharpness,
-            frontal: frontal,
-            bothEyes: bothEyes,
-            faceSize: faceSize,
-            faceExposure: faceExposure,
-            edgeCut: edgeCut,
-            blocked: blocked,
-            sharpestTile: sharpness.sharpest,
-            backgroundSharpness: sharpness.backgroundMean,
-            subjectBackgroundRatio: sharpness.ratio,
-            meanBrightness: exposure.mean,
-            highlightClip: exposure.highlightClip,
-            shadowClip: exposure.shadowClip,
-            misfireEmpty: misfire,
-            yawDegrees: yawDegrees,
-            rollDegrees: rollDegrees,
-            faceCount: faces.count,
-            luminanceStdDev: exposure.stdDev,
-            notes: notes.joined(separator: "|")
-        )
+        // Score every detected face and keep the one that earns the highest tier.
+        // Ties go to the sharper face, then the larger face, then a stable box order.
+        var best: PhotoFeatures?
+        var bestFace: FaceObservation?
+        for face in faces {
+            let scored = features(
+                image: image,
+                face: face,
+                exposure: exposure,
+                faceCount: faces.count,
+                config: config
+            )
+            if best == nil || isBetter(scored, face: face, than: best!, face: bestFace!, config: config) {
+                best = scored
+                bestFace = face
+            }
+        }
+        return best!
     }
 
     public static func analyze(image: GrayImage, detector: FaceDetecting, config: CullConfig) async throws -> PhotoFeatures {
@@ -126,6 +67,138 @@ public enum PhotoAnalyzer {
         guard let landmarks else { return false }
         return eyeIsOpen(points: landmarks.leftEye, pupil: landmarks.leftPupil, minimumAspect: minimumAspect)
             && eyeIsOpen(points: landmarks.rightEye, pupil: landmarks.rightPupil, minimumAspect: minimumAspect)
+    }
+
+    /// Highest tier wins. Same tier: sharper face, then larger face, then left-to-right, then bottom-to-top.
+    static func isBetter(
+        _ candidate: PhotoFeatures,
+        face candidateFace: FaceObservation,
+        than incumbent: PhotoFeatures,
+        face incumbentFace: FaceObservation,
+        config: CullConfig
+    ) -> Bool {
+        let candidateRank = tierRank(TierClassifier.classify(candidate, config: config).tier)
+        let incumbentRank = tierRank(TierClassifier.classify(incumbent, config: config).tier)
+        if candidateRank != incumbentRank { return candidateRank > incumbentRank }
+        if candidate.faceSharpness != incumbent.faceSharpness {
+            return candidate.faceSharpness > incumbent.faceSharpness
+        }
+        if candidate.faceSize != incumbent.faceSize {
+            return candidate.faceSize > incumbent.faceSize
+        }
+        let candidateBox = candidateFace.boundingBox
+        let incumbentBox = incumbentFace.boundingBox
+        if candidateBox.x != incumbentBox.x { return candidateBox.x < incumbentBox.x }
+        if candidateBox.y != incumbentBox.y { return candidateBox.y < incumbentBox.y }
+        if candidateBox.width != incumbentBox.width { return candidateBox.width < incumbentBox.width }
+        return candidateBox.height < incumbentBox.height
+    }
+
+    private static func features(
+        image: GrayImage,
+        face: FaceObservation?,
+        exposure: ExposureStats,
+        faceCount: Int,
+        config: CullConfig
+    ) -> PhotoFeatures {
+        let faceBox = face?.boundingBox
+        let edgeCut = faceBox.map { isEdgeCut($0, margin: config.edgeMargin) } ?? false
+        let blocked = face.map(isBlocked) ?? false
+        let tiny = (faceBox?.area ?? 0) < config.usableFaceMinArea
+
+        // Measure the runner even when the face is too small for T1/T2.
+        // The central band is only the fallback when the face is missing or cut off.
+        let subject: SubjectMask
+        if let faceBox, !edgeCut {
+            subject = .rectangle(faceBox.expanded(by: 1.7).clampedToUnitSquare())
+        } else {
+            subject = .centralBand
+        }
+        let sharpness = Sharpness.measure(
+            image: image,
+            columns: config.gridColumns,
+            rows: config.gridRows,
+            subject: subject
+        )
+        let misfire = ExposureMeter.misfireScore(
+            sharpest: sharpness.sharpest,
+            sharpMinimum: config.t3MinSharpestTile,
+            stdDev: exposure.stdDev,
+            mean: exposure.mean
+        )
+
+        var faceSharpness = 0.0
+        var frontal = 0.0
+        var bothEyes = false
+        var faceSize = 0.0
+        var faceExposure = 0.0
+        var yawDegrees: Double?
+        var rollDegrees: Double?
+        var notes: [String] = []
+
+        if let face, let faceBox {
+            faceSize = faceBox.area
+            let faceLuma = ExposureMeter.meanLuma(image: image, rect: faceBox)
+            faceExposure = ExposureMeter.faceExposureGoodness(faceLuma)
+            let faceLap = Sharpness.faceVariance(image: image, rect: faceBox)
+            if let quality = face.captureQuality {
+                faceSharpness = MathSupport.clamp(quality)
+            } else {
+                faceSharpness = MathSupport.clamp(faceLap / max(config.sharpSaturation, 1))
+            }
+            yawDegrees = face.yawRadians.map { $0 * 180 / .pi }
+            rollDegrees = face.rollRadians.map { $0 * 180 / .pi }
+            frontal = frontalScore(yawRadians: face.yawRadians, rollRadians: face.rollRadians)
+            bothEyes = eyesAreOpen(face.landmarks, minimumAspect: config.eyeMinAspect)
+            if tiny { notes.append("tiny_face") }
+            if edgeCut { notes.append("edge_cut") }
+            if blocked { notes.append("blocked") }
+            if bothEyes && frontal > 0.6 {
+                notes.append("looking")
+            } else if !bothEyes {
+                notes.append("eyes_not_toward_camera")
+            }
+            if let yawDegrees, abs(yawDegrees) > config.t1MaxYawDegrees {
+                notes.append("not_frontal")
+            }
+            if faceCount > 1 {
+                notes.append("best_face")
+            }
+        } else {
+            notes.append("no_face")
+        }
+
+        return PhotoFeatures(
+            faceFound: face != nil,
+            faceSharpness: faceSharpness,
+            frontal: frontal,
+            bothEyes: bothEyes,
+            faceSize: faceSize,
+            faceExposure: faceExposure,
+            edgeCut: edgeCut,
+            blocked: blocked,
+            sharpestTile: sharpness.sharpest,
+            backgroundSharpness: sharpness.backgroundMean,
+            subjectBackgroundRatio: sharpness.ratio,
+            meanBrightness: exposure.mean,
+            highlightClip: exposure.highlightClip,
+            shadowClip: exposure.shadowClip,
+            misfireEmpty: misfire,
+            yawDegrees: yawDegrees,
+            rollDegrees: rollDegrees,
+            faceCount: faceCount,
+            luminanceStdDev: exposure.stdDev,
+            notes: notes.joined(separator: "|")
+        )
+    }
+
+    private static func tierRank(_ tier: Tier) -> Int {
+        switch tier {
+        case .t1: return 3
+        case .t2: return 2
+        case .t3: return 1
+        case .reject: return 0
+        }
     }
 
     private static func eyeIsOpen(points: [NormPoint], pupil: NormPoint?, minimumAspect: Double) -> Bool {

@@ -8,6 +8,8 @@ struct PhotoViewer: View {
     let bucket: ReviewBucket
     @State private var index = 0
     @State private var movePicker = false
+    @State private var cropping = false
+    @State private var focusedPhotoID: String?
 
     private var pages: [(ReviewPhoto, URL)] {
         model.reviewPages(for: bucket)
@@ -25,19 +27,43 @@ struct PhotoViewer: View {
                 .ignoresSafeArea()
         }
         .background(Color.black.ignoresSafeArea())
-        .overlay(alignment: .top) { header }
-        .overlay(alignment: .bottom) { bottomBar }
+        .overlay(alignment: .top) { if !cropping { header } }
+        .overlay(alignment: .bottom) { if !cropping { bottomBar } }
+        .overlay {
+            if cropping, let current, let url = pages.indices.contains(index) ? pages[index].1 : nil {
+                CropRunnerView(
+                    photo: current,
+                    url: url,
+                    bucket: bucket,
+                    onCancel: {
+                        cropping = false
+                    },
+                    onSaved: {
+                        focusedPhotoID = current.id
+                    },
+                    model: model
+                )
+            }
+        }
         .preferredColorScheme(.dark)
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
         .presentationBackground(.black)
         .interactiveDismissDisabled(true)
+        .onAppear {
+            focusedPhotoID = current?.id
+        }
         .onChange(of: pages.count) { _, count in
             guard count > 0 else { return }
-            if index >= count { index = count - 1 }
+            if let focusedPhotoID, let stay = pages.firstIndex(where: { $0.0.id == focusedPhotoID }) {
+                index = stay
+            } else if index >= count {
+                index = count - 1
+            }
         }
         .onChange(of: index) { _, _ in
             movePicker = false
+            focusedPhotoID = current?.id
         }
     }
 
@@ -100,7 +126,7 @@ struct PhotoViewer: View {
             if let message = model.viewerMessage {
                 Text(message)
                     .font(.system(size: 17, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Theme.bad)
+                    .foregroundStyle(model.viewerMessageIsError ? Theme.bad : Theme.t1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
@@ -114,6 +140,10 @@ struct PhotoViewer: View {
                     choice(.rejects)
                 }
                 .transition(.opacity)
+            }
+            barButton("Crop Runner", color: Theme.t1, disabled: current == nil) {
+                model.viewerMessage = nil
+                cropping = true
             }
             HStack(spacing: 10) {
                 barButton("Keep", color: Theme.t1, disabled: bucket == .t1) {
