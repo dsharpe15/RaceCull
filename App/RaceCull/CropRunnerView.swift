@@ -5,7 +5,6 @@ import UIKit
 struct CropRunnerView: View {
     let photo: ReviewPhoto
     let url: URL
-    let bucket: ReviewBucket
     var onCancel: () -> Void
     var onSaved: () -> Void
 
@@ -59,15 +58,20 @@ struct CropRunnerView: View {
         .task { await load() }
     }
 
+    private var savedAtLeastOneCrop: Bool { !croppedFaces.isEmpty }
+
+    private var exitButtonTitle: String { savedAtLeastOneCrop ? "Done" : "Cancel" }
+
     private var header: some View {
         HStack {
-            Button("Cancel", action: onCancel)
+            Button(exitButtonTitle, action: onCancel)
                 .font(.system(size: 20, weight: .bold, design: .rounded))
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
                 .background(Color.black.opacity(0.55))
                 .foregroundStyle(Theme.text)
                 .clipShape(Capsule())
+                .accessibilityLabel(exitButtonTitle)
             Spacer()
             Text(headerTitle)
                 .font(.system(size: 18, weight: .semibold, design: .rounded))
@@ -117,7 +121,7 @@ struct CropRunnerView: View {
                         save()
                     }
                 }
-                cropBarButton(phase == .preview && faces.count > 1 ? "Done" : "Cancel", color: Theme.text, disabled: saving) {
+                cropBarButton(phase == .preview && faces.count > 1 ? "Done" : exitButtonTitle, color: Theme.text, disabled: saving) {
                     if phase == .preview && faces.count > 1 {
                         phase = .pickFace
                         warning = nil
@@ -268,7 +272,7 @@ struct CropRunnerView: View {
                 model.viewerMessageIsError = true
                 return
             }
-            if await model.saveCrop(photo: current, jpegData: data, bucket: bucket) {
+            if await model.saveCrop(photo: current, jpegData: data) {
                 if let faceIndex {
                     croppedFaces.insert(faceIndex)
                 }

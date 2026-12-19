@@ -109,7 +109,9 @@ If the app is backgrounded or iOS kills it, the manifest is already flushed afte
 
 Close CullMaster and open it again. The last cull stays on the Run screen until those copies are wiped. The line above the tiles names the race and the card. Each tile also says, in one line, what that bucket is for. Tap T1, T2, T3, or Rejects to open those copies in the app. Counts match the files still in the folders. When a race has more than one card left, the card names sit above the tiles. The newest card that still has copies is the one opened.
 
-In the photo viewer, **Crop Runner** finds the runners in the photo on screen. If more than one face is there, tap the runner you want. The crop keeps the head and the chest bib, in a tall 2:3 frame. Drag the box to nudge it, or drag the corner to resize it. **Save Crop** writes a new file next to the copy, named with `_crop1`, `_crop2`, and so on. The original copy stays, and the SD card is not changed. After a save the viewer stays on the full photo so a second runner can be cropped too. A small crop shows “Small crop — may look soft if printed” and can still be saved.
+In the photo viewer, **Crop Runner** finds the runners in the photo on screen. If more than one face is there, tap the runner you want. The crop keeps the head and the chest bib, in a tall 2:3 frame. Drag the box to nudge it, or drag the corner to resize it. **Save Crop** writes a new file into the active cull run’s **T1** folder, named with `_crop1`, `_crop2`, and so on, even when the photo on screen is in T2, T3, or Rejects. The original full-frame copy stays in its current folder, and the SD card is not changed. The confirmation reads “Saved to T1”. After a save the viewer stays on the full photo so a second runner can be cropped too. Once a crop has been saved in that Crop Runner session, the exit button reads **Done**. A small crop shows “Small crop — may look soft if printed” and can still be saved.
+
+**Grid** in the viewer shows medium thumbnails so a landscape iPad can scan a bucket quickly. Tap a thumbnail to return to that photo full screen.
 
 A JPEG that cannot be decoded is copied into `Rejects/Empty` and logged, so you can see it. If the card disappears (several reads fail in a row), the run pauses and does not mark those files done.
 
@@ -184,7 +186,7 @@ On the repository **Actions** tab, run them with **Run workflow**. Wait for each
 3. **3. Create Certificates** — adds a RaceCull App Store profile to `Match-Secrets`. It reuses the distribution certificate Loop already has.
 4. **4. Build RaceCull** — archives the app and uploads it to TestFlight. Later builds are just this workflow. It checks the certificate first.
 
-The Apple steps run on the free Intel runner `macos-26-intel` (Xcode 26.6, which can still build an iPadOS 17 app and is what App Store Connect expects). The token check stays on `ubuntu-latest`. To use a different Mac runner, set the repository variable `MACOS_RUNNER` (for example `macos-15-intel`). You do not need a Mac, Xcode, or a local fastlane install.
+The TestFlight build runs on the `xcode-27` runner (Xcode 27 and the iOS 27 SDK). The other Apple steps still default to `macos-26-intel`. The token check stays on `ubuntu-latest`. To use a different Mac runner, set the repository variable `MACOS_RUNNER`. You do not need a Mac, Xcode, or a local fastlane install.
 
 If step 2 fails because the name “RaceCull” is already taken on the App Store, create the app yourself in [App Store Connect](https://appstoreconnect.apple.com): any available name, bundle id `com.<TEAMID>.RaceCull`, SKU `racecull` plus your team id. Then run step 2 again (it will see the app) and continue with step 3.
 
