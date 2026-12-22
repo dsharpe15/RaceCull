@@ -13,6 +13,7 @@ struct LogSnapshot: Sendable {
     var renamed: Int
     var copyFailures: Int
     var t1: Int
+    var t1Rescue: Int
     var t2: Int
     var t3: Int
     var rejects: Int
@@ -60,11 +61,12 @@ actor RunLog {
     private var renamed = 0
     private var copyFailures = 0
     private var t1 = 0
+    private var t1Rescue = 0
     private var t2 = 0
     private var t3 = 0
     private var rejects = 0
 
-    init(destination: URL) throws {
+    init(destination: URL, dryRun: Bool) throws {
         self.destination = destination
         let logs = destination.appendingPathComponent("logs", isDirectory: true)
         try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
@@ -72,10 +74,21 @@ actor RunLog {
         manifest = try ManifestStore.load(from: manifestURL)
         csv = try LineAppender(creatingAt: logs.appendingPathComponent(DestinationLayout.csvFileName), header: FeatureCSV.header)
         manifestFile = try LineAppender(creatingAt: manifestURL)
+        let seed = ResumeCounts.seed(runFolder: destination, manifest: manifest, dryRun: dryRun)
+        t1 = seed.t1
+        t1Rescue = seed.t1Rescue
+        t2 = seed.t2
+        t3 = seed.t3
+        rejects = seed.rejects
     }
 
     func shouldSkip(_ key: String, dryRun: Bool) -> Bool {
         manifest.shouldSkip(key: key, dryRun: dryRun)
+    }
+
+    /// Filename and size only. A true result means the EXIF header should be read before any full JPEG read.
+    func needsSkipConfirmation(filename: String, fileSize: Int64, dryRun: Bool) -> Bool {
+        LoggedPhotoSkip.needsHeader(store: manifest, filename: filename, fileSize: fileSize, dryRun: dryRun)
     }
 
     func skip() -> LogSnapshot {
@@ -151,13 +164,18 @@ actor RunLog {
                 renamed += 1
             }
         }
-        switch decision.tier {
-        case .t1: t1 += 1
-        case .t1Rescue: break
-        case .t2: t2 += 1
-        case .t3: t3 += 1
-        case .reject: rejects += 1
-        }
+        let next = ResumeCounts.adding(decision.tier.rawValue, to: TierCounts(
+            t1: t1,
+            t1Rescue: t1Rescue,
+            t2: t2,
+            t3: t3,
+            rejects: rejects
+        ))
+        t1 = next.t1
+        t1Rescue = next.t1Rescue
+        t2 = next.t2
+        t3 = next.t3
+        rejects = next.rejects
         return snapshot()
     }
 
@@ -182,6 +200,7 @@ actor RunLog {
             renamed: renamed,
             copyFailures: copyFailures,
             t1: t1,
+            t1Rescue: t1Rescue,
             t2: t2,
             t3: t3,
             rejects: rejects
@@ -232,13 +251,23 @@ enum CullEngine {
 
         let log: RunLog
         do {
-            log = try RunLog(destination: destination)
+            log = try RunLog(destination: destination, dryRun: dryRun)
         } catch {
             await onEvent(.status("Couldn't open the log folder: \(error.localizedDescription)"))
             return false
         }
 
         let started = Date()
+        let seeded = await log.current()
+        await onEvent(.progress(
+            filename: "",
+            tier: "",
+            grade: 0,
+            snapshot: seeded,
+            total: files.count,
+            elapsed: 0,
+            copiedKey: nil
+        ))
         var consecutiveFailures = 0
         let limit = max(1, config.maxConcurrent)
 
@@ -349,6 +378,7 @@ enum CullEngine {
     }
 
     /// Scores one JPEG and, unless this is a dry run, writes the copy. The card is never modified.
+    /// Already-logged photos are skipped from filename, size, and the EXIF header. The full JPEG is read only when the photo still needs scoring.
     /// Normal files are read once into `Data`. That buffer supplies the EXIF header, the thumbnail, and the destination write, then it is released.
     private static func process(
         file: SourceFile,
@@ -367,12 +397,41 @@ enum CullEngine {
         } catch {
             return true
         }
-        if byteCount > ImageLoading.singleReadByteCap {
+        let filename = file.url.lastPathComponent
+        var confirmedHeader: PhotoHeader?
+        if await log.needsSkipConfirmation(filename: filename, fileSize: byteCount, dryRun: dryRun) {
             let header: PhotoHeader
             do {
                 header = try ImageLoading.header(of: file.url)
             } catch {
                 return true
+            }
+            confirmedHeader = header
+            let key = PhotoKey(filename: filename, dateTimeOriginal: header.dateTimeOriginal, fileSize: header.fileSize)
+            if await log.shouldSkip(key.value, dryRun: dryRun) {
+                let snapshot = await log.skip()
+                await onEvent(.progress(
+                    filename: filename,
+                    tier: "skip",
+                    grade: 0,
+                    snapshot: snapshot,
+                    total: total,
+                    elapsed: Date().timeIntervalSince(started),
+                    copiedKey: nil
+                ))
+                return false
+            }
+        }
+        if byteCount > ImageLoading.singleReadByteCap {
+            let header: PhotoHeader
+            if let confirmedHeader {
+                header = confirmedHeader
+            } else {
+                do {
+                    header = try ImageLoading.header(of: file.url)
+                } catch {
+                    return true
+                }
             }
             return await finish(
                 file: file,
@@ -395,7 +454,7 @@ enum CullEngine {
         } catch {
             return true
         }
-        let header = ImageLoading.header(from: data, fileSize: byteCount)
+        let header = confirmedHeader ?? ImageLoading.header(from: data, fileSize: byteCount)
         return await finish(
             file: file,
             payload: .memory(data),

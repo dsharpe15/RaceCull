@@ -59,6 +59,9 @@ final class CullSessionModel: ObservableObject {
     private let pause = PauseFlag()
     private var task: Task<Void, Never>?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    private var pauseCause: RunPauseCause?
+    private var isForeground = true
+    private var becomeActiveObserver: NSObjectProtocol?
     private var runFolder: URL?
     private var lastRunWasDry = true
     private var runFolderLabel = ""
@@ -134,6 +137,15 @@ final class CullSessionModel: ObservableObject {
         refreshDestinationLabel()
         modelNote = ConfigStore.modelNote(ConfigStore.loadModel(destination: nil))
         refreshOpenCullFromDisk(announce: true)
+        becomeActiveObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.appBecameActive()
+            }
+        }
     }
 
     func refreshDestinationLabel() {
@@ -329,29 +341,64 @@ final class CullSessionModel: ObservableObject {
     func toggleRun() {
         switch phase {
         case .running, .scanning:
+            pauseCause = .user
             pause.pause()
             phase = .pausing
             status = "Pausing after the current photo…"
         case .pausing:
             break
         default:
+            pauseCause = nil
             start()
         }
     }
 
     func sceneChanged(_ phase: ScenePhase) {
-        if phase == .background, keepsScreenAwake {
-            if backgroundTask == .invalid {
-                backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "RaceCull") { [weak self] in
-                    Task { @MainActor in
-                        self?.pause.pause()
-                        self?.endBackgroundTask()
-                    }
-                }
-            }
+        if phase == .background {
+            isForeground = false
+            beginRunBackgroundTaskIfNeeded()
         } else if phase == .active {
-            endBackgroundTask()
+            appBecameActive()
         }
+    }
+
+    private func beginRunBackgroundTaskIfNeeded() {
+        guard keepsScreenAwake, backgroundTask == .invalid else { return }
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "RaceCull") { [weak self] in
+            Task { @MainActor in
+                self?.backgroundTimeExpired()
+            }
+        }
+    }
+
+    private func backgroundTimeExpired() {
+        pauseCause = RunPausePolicy.causeAfterBackgroundExpiration(current: pauseCause)
+        if RunPausePolicy.shouldPauseWhenBackgroundTimeExpires(isRunning: keepsScreenAwake),
+           pauseCause == .background {
+            pause.pause()
+            if phase == .running || phase == .scanning {
+                phase = .pausing
+                status = "Pausing while CullMaster is in the background…"
+            }
+        }
+        endBackgroundTask()
+    }
+
+    private func appBecameActive() {
+        isForeground = true
+        endBackgroundTask()
+        resumeIfBackgroundPaused()
+    }
+
+    private func resumeIfBackgroundPaused() {
+        guard RunPausePolicy.shouldAutoResume(
+            cause: pauseCause,
+            isPaused: phase == .paused,
+            isForeground: isForeground
+        ) else { return }
+        pauseCause = nil
+        status = "Continuing where you left off."
+        start()
     }
 
     private func start() {
@@ -432,16 +479,18 @@ final class CullSessionModel: ObservableObject {
         }
         rememberSettings()
         clearApproval()
+        pauseCause = nil
         phase = .scanning
         status = "Scanning the card…"
         total = 0
         processed = 0
         skipped = 0
-        t1 = 0
-        t1Rescue = 0
-        t2 = 0
-        t3 = 0
-        rejects = 0
+        let seed = ResumeCounts.seed(runFolder: destination, dryRun: dryRun)
+        t1 = seed.t1
+        t1Rescue = seed.t1Rescue
+        t2 = seed.t2
+        t3 = seed.t3
+        rejects = seed.rejects
         reviewByBucket = [:]
         reviewURLs = [:]
         catalogs = [:]
@@ -474,7 +523,12 @@ final class CullSessionModel: ObservableObject {
             await MainActor.run {
                 if paused {
                     self.phase = .paused
-                    self.status = "Paused. Start continues where you left off. Already logged photos are skipped."
+                    if self.pauseCause == .background {
+                        self.status = "Paused while CullMaster was in the background."
+                        self.resumeIfBackgroundPaused()
+                    } else {
+                        self.status = "Paused. Start continues where you left off. Already logged photos are skipped."
+                    }
                 } else if !self.summary.isEmpty {
                     self.phase = .finished
                 } else {
@@ -507,6 +561,7 @@ final class CullSessionModel: ObservableObject {
             copied = snapshot.copied
             copyFailures = snapshot.copyFailures
             t1 = snapshot.t1
+            t1Rescue = snapshot.t1Rescue
             t2 = snapshot.t2
             t3 = snapshot.t3
             rejects = snapshot.rejects
@@ -516,7 +571,9 @@ final class CullSessionModel: ObservableObject {
                 let remaining = max(0, count - snapshot.scored - snapshot.skipped)
                 eta = (elapsed / Double(snapshot.scored)) * Double(remaining)
             }
-            if tier == "skip" {
+            if filename.isEmpty {
+                status = "Scanning the card… \(count) JPEGs"
+            } else if tier == "skip" {
                 status = "Skipping photos already in the log."
             } else {
                 status = "\(tier)  \(Int(grade.rounded()))"

@@ -4,7 +4,7 @@ CullMaster sorts marathon JPEGs on an iPad. You point it at a Sony a6400 card, i
 
 It is an iPad-only SwiftUI app (iPadOS 17 or later). Face measurements come from Apple’s Vision framework. The tier rules, logs, manifest, and the small on-device grade model live in the `RaceCullCore` Swift package so they can be tested without an iPad.
 
-Each JPEG is read **once** off the card. The EXIF header and the scoring thumbnail come from that memory, and those same bytes are written into the tier folder. On iPad, sharpness uses Accelerate. The built-in default runs 3 photos at a time so the USB read overlaps scoring. The summary file still records seconds per photo. Lower `maxConcurrent` in Thresholds if the iPad gets hot in a backpack.
+Each JPEG that still needs scoring is read **once** off the card. The EXIF header and the scoring thumbnail come from that memory, and those same bytes are written into the tier folder. A photo already in the log is skipped from the filename, the file size, and the small EXIF header, without reading the whole JPEG again. On iPad, sharpness uses Accelerate. The built-in default runs 3 photos at a time so the USB read overlaps scoring. The summary file still records seconds per photo. Lower `maxConcurrent` in Thresholds if the iPad gets hot in a backpack.
 
 ## What a run produces
 
@@ -106,7 +106,7 @@ Sharpness is the variance of a Laplacian over an 8×6 grid on the thumbnail. `sh
 5. Guided Access and minimum brightness are fine. Pick the folders before you turn Guided Access on. The type is large and the background is black so it can still be read dimmed.
 6. When you get home, open Files → On My iPad → CullMaster and copy the run folder off the iPad. The card still has every original.
 
-If the app is backgrounded or iOS kills it, the manifest is already flushed after each photo. Tap Start again. Photos already logged are skipped.
+If you switch away for a moment, the run keeps going. If iPadOS later pauses it in the background, CullMaster continues where it left off when you come back. Pause still stops the run until you tap Start. The tiles keep the photos already filed, including T1Rescue, and already logged photos are skipped. If iOS kills the app, the manifest is already flushed after each photo. Tap Start again.
 
 Close CullMaster and open it again. The last cull stays on the Run screen until those copies are wiped. The line above the tiles names the race and the card. Each tile also says, in one line, what that bucket is for. Tap T1, T1Rescue, T2, T3, or Rejects to open those copies in the app. Counts match the files still in the folders. When a race has more than one card left, the card names sit above the tiles. The newest card that still has copies is the one opened.
 
