@@ -194,7 +194,7 @@ public enum PhotoAnalyzer {
 
     private static func tierRank(_ tier: Tier) -> Int {
         switch tier {
-        case .t1: return 3
+        case .t1, .t1Rescue: return 3
         case .t2: return 2
         case .t3: return 1
         case .reject: return 0

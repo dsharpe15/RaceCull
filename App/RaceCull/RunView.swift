@@ -95,6 +95,13 @@ struct RunView: View {
                         action: reviewAction(.t1)
                     )
                     CountTile(
+                        title: "T1Rescue",
+                        value: model.t1Rescue,
+                        color: Theme.t1Rescue,
+                        detail: "Keepers and crops rescued from T2, T3, or Rejects after Wave 1.",
+                        action: reviewAction(.t1Rescue)
+                    )
+                    CountTile(
                         title: "T2",
                         value: model.t2,
                         color: Theme.t2,
@@ -163,7 +170,7 @@ struct RunView: View {
                     BigButton(title: "Delete Production Copies", filled: false, tint: Theme.destructive) {
                         model.requestCleanup(.productionCopies)
                     }
-                    .accessibilityHint("Deletes copied JPEGs in T1, T2, T3, and Rejects. The SD card is not changed.")
+                    .accessibilityHint("Deletes copied JPEGs in T1, T1Rescue, T2, T3, and Rejects. The SD card is not changed.")
                 }
 
                 if !model.summary.isEmpty {

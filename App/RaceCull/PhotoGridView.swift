@@ -1,3 +1,4 @@
+import Dispatch
 import ImageIO
 import RaceCullCore
 import SwiftUI
@@ -126,7 +127,7 @@ private struct PhotoGridCell: View {
             return
         }
         let target = url
-        let decoded = await Task.detached(priority: .utility) {
+        let decoded = await Task.detached(priority: .userInitiated) {
             GridThumbnailStore.decode(url: target)
         }.value
         guard !Task.isCancelled, token == loadID else { return }
@@ -138,21 +139,26 @@ private struct PhotoGridCell: View {
 }
 
 enum GridThumbnailStore {
+    /// Medium grid cells on a landscape iPad. Large enough to judge a runner, small enough to cache hundreds.
     static let maxPixel = 512
+    /// Embedded EXIF thumbs smaller than this look soft in the grid, so those files are downsampled from the JPEG instead.
+    static let embeddedMinLongEdge = 320
     private static let cache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
-        cache.countLimit = 160
-        cache.totalCostLimit = 48 * 1024 * 1024
+        cache.countLimit = 480
+        cache.totalCostLimit = 96 * 1024 * 1024
         return cache
     }()
     private static let generation = Generation()
+    /// Caps in-flight JPEG work so a fast flick through 1,300 photos does not decode dozens of frames at once.
+    private static let decodeSlots = DispatchSemaphore(value: 3)
 
     static func cached(url: URL) -> UIImage? {
         cache.object(forKey: url.path as NSString)
     }
 
     static func store(_ image: UIImage, for url: URL) {
-        let pixels = Int(image.size.width * image.size.height * image.scale * image.scale)
+        let pixels = pixelCount(image)
         cache.setObject(image, forKey: url.path as NSString, cost: max(pixels * 4, 1))
     }
 
@@ -162,8 +168,19 @@ enum GridThumbnailStore {
 
     static func decode(url: URL) -> UIImage? {
         let stamp = generation.current
+        decodeSlots.wait()
+        defer { decodeSlots.signal() }
+        guard stamp == generation.current else { return nil }
         let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions) else { return nil }
+        guard stamp == generation.current else { return nil }
+
+        if let embedded = embeddedThumbnail(from: source), max(embedded.width, embedded.height) >= embeddedMinLongEdge {
+            guard stamp == generation.current else { return nil }
+            return UIImage(cgImage: fitted(embedded, maxPixel: maxPixel))
+        }
+
+        // No usable embedded preview (common for CullMaster crops). Downsample the JPEG off the full bitmap path.
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -174,6 +191,43 @@ enum GridThumbnailStore {
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         guard stamp == generation.current else { return nil }
         return UIImage(cgImage: image)
+    }
+
+    /// Reads the camera's embedded preview when ImageIO has one. Does not decode the full 24 MP frame.
+    private static func embeddedThumbnail(from source: CGImageSource) -> CGImage? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    private static func fitted(_ image: CGImage, maxPixel: Int) -> CGImage {
+        let longEdge = max(image.width, image.height)
+        guard longEdge > maxPixel, longEdge > 0 else { return image }
+        let scale = CGFloat(maxPixel) / CGFloat(longEdge)
+        let width = max(1, Int((CGFloat(image.width) * scale).rounded()))
+        let height = max(1, Int((CGFloat(image.height) * scale).rounded()))
+        let colorSpace = image.colorSpace ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return image }
+        context.interpolationQuality = .medium
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage() ?? image
+    }
+
+    private static func pixelCount(_ image: UIImage) -> Int {
+        if let cgImage = image.cgImage {
+            return cgImage.width * cgImage.height
+        }
+        return Int(image.size.width * image.size.height * image.scale * image.scale)
     }
 
     private final class Generation: @unchecked Sendable {

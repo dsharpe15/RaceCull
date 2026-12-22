@@ -78,7 +78,7 @@ final class CardFolderTests: XCTestCase {
 
         let created = try CardFolders.create(in: race, number: 1)
         XCTAssertEqual(created.lastPathComponent, "Card 1")
-        for name in ["T1", "T2", "T3", "Rejects"] {
+        for name in ["T1", "T1Rescue", "T2", "T3", "Rejects"] {
             var isDirectory: ObjCBool = false
             let url = created.appendingPathComponent(name, isDirectory: true)
             XCTAssertTrue(FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory))

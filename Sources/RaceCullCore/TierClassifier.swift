@@ -2,6 +2,8 @@ import Foundation
 
 public enum Tier: String, Codable, Equatable, Sendable {
     case t1 = "T1"
+    /// Wave 2 keepers rescued or cropped after auto-cull. Scoring never produces this.
+    case t1Rescue = "T1Rescue"
     case t2 = "T2"
     case t3 = "T3"
     case reject = "Reject"

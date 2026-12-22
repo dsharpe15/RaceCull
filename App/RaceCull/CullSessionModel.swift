@@ -24,6 +24,7 @@ final class CullSessionModel: ObservableObject {
     @Published var skipped = 0
     @Published var total = 0
     @Published var t1 = 0
+    @Published var t1Rescue = 0
     @Published var t2 = 0
     @Published var t3 = 0
     @Published var rejects = 0
@@ -106,6 +107,7 @@ final class CullSessionModel: ObservableObject {
         guard canOpenInFiles else { return false }
         switch bucket {
         case .t1: return t1 > 0
+        case .t1Rescue: return t1Rescue > 0
         case .t2: return t2 > 0
         case .t3: return t3 > 0
         case .rejects: return rejects > 0
@@ -305,7 +307,7 @@ final class CullSessionModel: ObservableObject {
         status = "Showing \(record.showingTitle)."
         selectedCardFolder = card.relativeFolder
         rejectCopyCount = restored.counts.rejects
-        productionCopyCount = restored.counts.t1 + restored.counts.t2 + restored.counts.t3 + restored.counts.rejects
+        productionCopyCount = restored.counts.total
         refreshFieldInventory()
     }
 
@@ -436,6 +438,7 @@ final class CullSessionModel: ObservableObject {
         processed = 0
         skipped = 0
         t1 = 0
+        t1Rescue = 0
         t2 = 0
         t3 = 0
         rejects = 0
@@ -598,8 +601,8 @@ final class CullSessionModel: ObservableObject {
         }
     }
 
-    /// Writes a crop of the copied JPEG into T1. The original copy stays in its current folder, and the SD card stays untouched.
-    /// The write stays off the main thread. The in-memory catalog is updated in place so the Run screen T1 count moves without a folder re-scan.
+    /// Writes a crop of the copied JPEG into T1Rescue. The original copy stays in its current folder, and the SD card stays untouched.
+    /// The write stays off the main thread. The in-memory catalog is updated in place so the Run screen T1Rescue count moves without a folder re-scan.
     func saveCrop(photo: ReviewPhoto, jpegData: Data) async -> Bool {
         guard let runFolder else { return false }
         let entry = photo.entry
@@ -607,8 +610,8 @@ final class CullSessionModel: ObservableObject {
             let saved = try await Task.detached(priority: .userInitiated) {
                 try CopiedPhotoCropper.save(jpegData: jpegData, from: entry, runFolder: runFolder)
             }.value
-            insertCachedCrop(saved, into: .t1)
-            viewerMessage = "Saved to T1"
+            insertCachedCrop(saved, into: CopiedPhotoCropper.destinationBucket)
+            viewerMessage = "Saved to T1Rescue"
             viewerMessageIsError = false
             refreshFieldInventory()
             return true
@@ -917,7 +920,7 @@ final class CullSessionModel: ObservableObject {
             productionCopyCount = snapshot.fieldCounts.production
             if announce {
                 if sourceURL == nil {
-                    status = "Last cull is open. Tap T1, T2, T3, or Rejects."
+                    status = "Last cull is open. Tap T1, T1Rescue, T2, T3, or Rejects."
                 } else {
                     status = "Showing \(snapshot.record.showingTitle)."
                 }
@@ -938,6 +941,7 @@ final class CullSessionModel: ObservableObject {
         reviewByBucket = restored.photos
         reviewURLs = restored.urls
         t1 = restored.counts.t1
+        t1Rescue = restored.counts.t1Rescue
         t2 = restored.counts.t2
         t3 = restored.counts.t3
         rejects = restored.counts.rejects
@@ -957,6 +961,7 @@ final class CullSessionModel: ObservableObject {
             phase = .idle
         }
         t1 = 0
+        t1Rescue = 0
         t2 = 0
         t3 = 0
         rejects = 0
@@ -1057,6 +1062,7 @@ final class CullSessionModel: ObservableObject {
 
     private func recountFromCatalog() {
         t1 = reviewByBucket[.t1]?.count ?? 0
+        t1Rescue = reviewByBucket[.t1Rescue]?.count ?? 0
         t2 = reviewByBucket[.t2]?.count ?? 0
         t3 = reviewByBucket[.t3]?.count ?? 0
         rejects = reviewByBucket[.rejects]?.count ?? 0
@@ -1065,10 +1071,10 @@ final class CullSessionModel: ObservableObject {
     private func storeCatalogForOpenCard() {
         guard !selectedCardFolder.isEmpty || runFolder != nil else { return }
         let restored = RestoredCull(
-            counts: TierCounts(t1: t1, t2: t2, t3: t3, rejects: rejects),
+            counts: TierCounts(t1: t1, t1Rescue: t1Rescue, t2: t2, t3: t3, rejects: rejects),
             photos: reviewByBucket,
             urls: reviewURLs,
-            hasCopies: t1 + t2 + t3 + rejects > 0
+            hasCopies: t1 + t1Rescue + t2 + t3 + rejects > 0
         )
         catalogs[selectedCardFolder] = restored
         if !restored.hasCopies {

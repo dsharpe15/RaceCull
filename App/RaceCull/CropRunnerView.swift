@@ -108,7 +108,7 @@ struct CropRunnerView: View {
             if let message = model.viewerMessage {
                 Text(message)
                     .font(.system(size: 17, weight: .semibold, design: .rounded))
-                    .foregroundStyle(model.viewerMessageIsError ? Theme.bad : Theme.t1)
+                    .foregroundStyle(model.viewerMessageIsError ? Theme.bad : Theme.t1Rescue)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
@@ -117,7 +117,7 @@ struct CropRunnerView: View {
             }
             HStack(spacing: 10) {
                 if phase == .preview {
-                    cropBarButton("Save Crop", color: Theme.t1, disabled: saving) {
+                    cropBarButton("Save Crop", color: Theme.t1Rescue, disabled: saving) {
                         save()
                     }
                 }

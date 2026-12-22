@@ -153,6 +153,7 @@ actor RunLog {
         }
         switch decision.tier {
         case .t1: t1 += 1
+        case .t1Rescue: break
         case .t2: t2 += 1
         case .t3: t3 += 1
         case .reject: rejects += 1

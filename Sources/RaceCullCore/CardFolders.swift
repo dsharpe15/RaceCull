@@ -253,11 +253,11 @@ public enum CardFolders {
         }
     }
 
-    /// Creates `Card N/T1`, `T2`, `T3`, and `Rejects`. Does not copy or delete photos.
+    /// Creates `Card N/T1`, `T1Rescue`, `T2`, `T3`, and `Rejects`. Does not copy or delete photos.
     @discardableResult
     public static func create(in raceFolder: URL, number: Int, fileManager: FileManager = .default) throws -> URL {
         let card = raceFolder.appendingPathComponent(displayName(number: number), isDirectory: true)
-        for name in ["T1", "T2", "T3", "Rejects"] {
+        for name in DestinationLayout.reviewFolders {
             try fileManager.createDirectory(
                 at: card.appendingPathComponent(name, isDirectory: true),
                 withIntermediateDirectories: true
@@ -267,6 +267,7 @@ public enum CardFolders {
     }
 
     public static func hasLegacyLayout(in raceFolder: URL, fileManager: FileManager = .default) -> Bool {
+        // Older culls have T1–Rejects and no T1Rescue folder. Those still open.
         let markers = ["T1", "T2", "T3", "Rejects"]
         let names = (try? fileManager.contentsOfDirectory(atPath: raceFolder.path)) ?? []
         for name in names where !name.hasPrefix(".") {

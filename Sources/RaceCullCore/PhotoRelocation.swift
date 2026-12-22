@@ -3,6 +3,7 @@ import Foundation
 /// A tappable group on the run screen. Rejects covers every Rejects subfolder.
 public enum ReviewBucket: String, CaseIterable, Equatable, Hashable, Sendable, Identifiable {
     case t1
+    case t1Rescue
     case t2
     case t3
     case rejects
@@ -12,6 +13,7 @@ public enum ReviewBucket: String, CaseIterable, Equatable, Hashable, Sendable, I
     public var title: String {
         switch self {
         case .t1: return "T1"
+        case .t1Rescue: return "T1Rescue"
         case .t2: return "T2"
         case .t3: return "T3"
         case .rejects: return "Rejects"
@@ -22,6 +24,7 @@ public enum ReviewBucket: String, CaseIterable, Equatable, Hashable, Sendable, I
     public var destinationFolder: String {
         switch self {
         case .t1: return DestinationLayout.folder(tier: .t1, reason: nil)
+        case .t1Rescue: return DestinationLayout.folder(tier: .t1Rescue, reason: nil)
         case .t2: return DestinationLayout.folder(tier: .t2, reason: nil)
         case .t3: return DestinationLayout.folder(tier: .t3, reason: nil)
         case .rejects: return DestinationLayout.folder(tier: .reject, reason: .manual)
@@ -31,29 +34,38 @@ public enum ReviewBucket: String, CaseIterable, Equatable, Hashable, Sendable, I
     public var tier: Tier {
         switch self {
         case .t1: return .t1
+        case .t1Rescue: return .t1Rescue
         case .t2: return .t2
         case .t3: return .t3
         case .rejects: return .reject
         }
     }
+
+    /// Keep from T2, T3, or Rejects files the copy in T1Rescue so Wave 1 T1 stays untouched.
+    public static let keepDestination: ReviewBucket = .t1Rescue
 }
 
 public struct TierCounts: Equatable, Sendable {
     public var t1: Int
+    public var t1Rescue: Int
     public var t2: Int
     public var t3: Int
     public var rejects: Int
 
-    public init(t1: Int = 0, t2: Int = 0, t3: Int = 0, rejects: Int = 0) {
+    public init(t1: Int = 0, t1Rescue: Int = 0, t2: Int = 0, t3: Int = 0, rejects: Int = 0) {
         self.t1 = t1
+        self.t1Rescue = t1Rescue
         self.t2 = t2
         self.t3 = t3
         self.rejects = rejects
     }
 
+    public var total: Int { t1 + t1Rescue + t2 + t3 + rejects }
+
     public func count(in bucket: ReviewBucket) -> Int {
         switch bucket {
         case .t1: return t1
+        case .t1Rescue: return t1Rescue
         case .t2: return t2
         case .t3: return t3
         case .rejects: return rejects
@@ -107,12 +119,14 @@ public enum ReviewCatalog {
     public static func bucket(of entry: ManifestEntry) -> ReviewBucket? {
         guard isCopied(entry) else { return nil }
         let path = entry.destinationRelativePath
+        if hasFolderPrefix(path, DestinationLayout.t1RescueFolder) { return .t1Rescue }
         if hasFolderPrefix(path, "T1") { return .t1 }
         if hasFolderPrefix(path, "T2") { return .t2 }
         if hasFolderPrefix(path, "T3") { return .t3 }
         if hasFolderPrefix(path, "Rejects") { return .rejects }
         switch entry.tier {
         case Tier.t1.rawValue: return .t1
+        case Tier.t1Rescue.rawValue: return .t1Rescue
         case Tier.t2.rawValue: return .t2
         case Tier.t3.rawValue: return .t3
         case Tier.reject.rawValue: return .rejects
@@ -151,6 +165,7 @@ public enum ReviewCatalog {
         for entry in entries {
             switch bucket(of: entry) {
             case .t1: counts.t1 += 1
+            case .t1Rescue: counts.t1Rescue += 1
             case .t2: counts.t2 += 1
             case .t3: counts.t3 += 1
             case .rejects: counts.rejects += 1
@@ -310,7 +325,7 @@ public enum CopiedPhotoMover {
         copy.dryRun = false
         copy.processedAt = ISO8601DateFormatter().string(from: now)
         switch bucket {
-        case .t1, .t2, .t3:
+        case .t1, .t1Rescue, .t2, .t3:
             copy.primaryReason = ""
             copy.secondaryReasons = []
         case .rejects:

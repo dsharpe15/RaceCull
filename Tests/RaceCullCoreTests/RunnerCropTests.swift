@@ -83,15 +83,16 @@ final class RunnerCropTests: XCTestCase {
             runFolder: fixture.runFolder,
             now: fixture.now
         )
-        XCTAssertEqual(first.destinationRelativePath, "T1/DSC00001_crop1.JPG")
+        XCTAssertEqual(first.destinationRelativePath, "T1Rescue/DSC00001_crop1.JPG")
         XCTAssertEqual(first.filename, "DSC00001_crop1.JPG")
-        XCTAssertEqual(first.tier, "T1")
+        XCTAssertEqual(first.tier, "T1Rescue")
         XCTAssertEqual(try Data(contentsOf: original), Data("original-copy".utf8))
         XCTAssertEqual(try Data(contentsOf: card), Data("card-original".utf8))
         XCTAssertEqual(
-            try Data(contentsOf: fixture.runFolder.appendingPathComponent("T1/DSC00001_crop1.JPG")),
+            try Data(contentsOf: fixture.runFolder.appendingPathComponent("T1Rescue/DSC00001_crop1.JPG")),
             Data("crop-one".utf8)
         )
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.runFolder.appendingPathComponent("T1/DSC00001.JPG").path))
 
         let second = try CopiedPhotoCropper.save(
             jpegData: Data("crop-two".utf8),
@@ -99,50 +100,51 @@ final class RunnerCropTests: XCTestCase {
             runFolder: fixture.runFolder,
             now: fixture.now
         )
-        XCTAssertEqual(second.destinationRelativePath, "T1/DSC00001_crop2.JPG")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.runFolder.appendingPathComponent("T1/DSC00001_crop1.JPG").path))
+        XCTAssertEqual(second.destinationRelativePath, "T1Rescue/DSC00001_crop2.JPG")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.runFolder.appendingPathComponent("T1Rescue/DSC00001_crop1.JPG").path))
 
         let store = try ManifestStore.load(from: fixture.manifestURL)
         XCTAssertEqual(store.latest.count, 3)
         let restored = CullRestore.load(runFolder: fixture.runFolder)
-        XCTAssertEqual(restored.counts.t1, 3)
+        XCTAssertEqual(restored.counts.t1, 1)
+        XCTAssertEqual(restored.counts.t1Rescue, 2)
     }
 
-    func testSavingACropFromT2WritesIntoT1AndLeavesTheT2Copy() throws {
-        try assertCropSavesIntoT1(
+    func testSavingACropFromT2WritesIntoT1RescueAndLeavesTheT2Copy() throws {
+        try assertCropSavesIntoT1Rescue(
             sourcePath: "T2/DSC00002.JPG",
             sourceBody: "t2-original",
             tier: "T2",
             reason: "",
-            expectedCounts: TierCounts(t1: 1, t2: 1, t3: 0, rejects: 0)
+            expectedCounts: TierCounts(t1: 0, t1Rescue: 1, t2: 1, t3: 0, rejects: 0)
         )
     }
 
-    func testSavingACropFromT3WritesIntoT1AndLeavesTheT3Copy() throws {
-        try assertCropSavesIntoT1(
+    func testSavingACropFromT3WritesIntoT1RescueAndLeavesTheT3Copy() throws {
+        try assertCropSavesIntoT1Rescue(
             sourcePath: "T3/DSC00003.JPG",
             sourceBody: "t3-original",
             tier: "T3",
             reason: "",
-            expectedCounts: TierCounts(t1: 1, t2: 0, t3: 1, rejects: 0)
+            expectedCounts: TierCounts(t1: 0, t1Rescue: 1, t2: 0, t3: 1, rejects: 0)
         )
     }
 
-    func testSavingACropFromRejectsWritesIntoT1AndLeavesTheRejectCopy() throws {
-        try assertCropSavesIntoT1(
+    func testSavingACropFromRejectsWritesIntoT1RescueAndLeavesTheRejectCopy() throws {
+        try assertCropSavesIntoT1Rescue(
             sourcePath: "Rejects/Blur/DSC00004.JPG",
             sourceBody: "reject-original",
             tier: "Reject",
             reason: "blur",
-            expectedCounts: TierCounts(t1: 1, t2: 0, t3: 0, rejects: 1)
+            expectedCounts: TierCounts(t1: 0, t1Rescue: 1, t2: 0, t3: 0, rejects: 1)
         )
     }
 
-    func testCropFromT2UsesTheNextFreeT1CropName() throws {
+    func testCropFromT2UsesTheNextFreeT1RescueCropName() throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
         _ = try fixture.write("already-t1", to: "T1/DSC00002.JPG")
-        _ = try fixture.write("earlier-crop", to: "T1/DSC00002_crop1.JPG")
+        _ = try fixture.write("earlier-crop", to: "T1Rescue/DSC00002_crop1.JPG")
         let original = try fixture.write("t2-original", to: "T2/DSC00002.JPG")
         let entry = fixture.entry(name: "DSC00002.JPG", path: "T2/DSC00002.JPG", tier: "T2")
         try fixture.writeManifest([entry])
@@ -153,16 +155,17 @@ final class RunnerCropTests: XCTestCase {
             runFolder: fixture.runFolder,
             now: fixture.now
         )
-        XCTAssertEqual(saved.destinationRelativePath, "T1/DSC00002_crop2.JPG")
+        XCTAssertEqual(saved.destinationRelativePath, "T1Rescue/DSC00002_crop2.JPG")
         XCTAssertEqual(try Data(contentsOf: original), Data("t2-original".utf8))
         XCTAssertEqual(
             try Data(contentsOf: fixture.runFolder.appendingPathComponent("T1/DSC00002.JPG")),
             Data("already-t1".utf8)
         )
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.runFolder.appendingPathComponent("T2/DSC00002_crop1.JPG").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.runFolder.appendingPathComponent("T1/DSC00002_crop2.JPG").path))
     }
 
-    private func assertCropSavesIntoT1(
+    private func assertCropSavesIntoT1Rescue(
         sourcePath: String,
         sourceBody: String,
         tier: String,
@@ -184,16 +187,16 @@ final class RunnerCropTests: XCTestCase {
             now: fixture.now
         )
         let cropName = ((cardName as NSString).deletingPathExtension) + "_crop1." + (cardName as NSString).pathExtension
-        XCTAssertEqual(saved.destinationRelativePath, "T1/\(cropName)")
+        XCTAssertEqual(saved.destinationRelativePath, "T1Rescue/\(cropName)")
         XCTAssertEqual(saved.filename, cropName)
-        XCTAssertEqual(saved.tier, "T1")
+        XCTAssertEqual(saved.tier, "T1Rescue")
         XCTAssertEqual(saved.primaryReason, "")
         XCTAssertEqual(saved.secondaryReasons, [])
-        XCTAssertEqual(ReviewCatalog.bucket(of: saved), .t1)
+        XCTAssertEqual(ReviewCatalog.bucket(of: saved), .t1Rescue)
         XCTAssertEqual(try Data(contentsOf: original), Data(sourceBody.utf8))
         XCTAssertEqual(try Data(contentsOf: card), Data("card-original".utf8))
         XCTAssertEqual(
-            try Data(contentsOf: fixture.runFolder.appendingPathComponent("T1/\(cropName)")),
+            try Data(contentsOf: fixture.runFolder.appendingPathComponent("T1Rescue/\(cropName)")),
             Data("crop-bytes".utf8)
         )
         XCTAssertFalse(
@@ -206,10 +209,10 @@ final class RunnerCropTests: XCTestCase {
 
         let store = try ManifestStore.load(from: fixture.manifestURL)
         XCTAssertEqual(store.latest[entry.key]?.destinationRelativePath, sourcePath)
-        XCTAssertEqual(store.latest[saved.key]?.tier, "T1")
+        XCTAssertEqual(store.latest[saved.key]?.tier, "T1Rescue")
         let restored = CullRestore.load(runFolder: fixture.runFolder)
         XCTAssertEqual(restored.counts, expectedCounts)
-        XCTAssertEqual(ReviewCatalog.photos(in: .t1, entries: store.entries).map(\.copiedFilename), [cropName])
+        XCTAssertEqual(ReviewCatalog.photos(in: .t1Rescue, entries: store.entries).map(\.copiedFilename), [cropName])
     }
 
     private struct Fixture {

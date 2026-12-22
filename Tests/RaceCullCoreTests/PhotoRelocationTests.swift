@@ -15,13 +15,14 @@ final class PhotoRelocationTests: XCTestCase {
             ))
         }
         entries.append(makeEntry(name: "keep.JPG", tier: "T1", reason: "", path: "T1/keep.JPG", grade: 91))
+        entries.append(makeEntry(name: "rescued.JPG", tier: "T1Rescue", reason: "", path: "T1Rescue/rescued.JPG", grade: 80))
         entries.append(makeEntry(name: "maybe.JPG", tier: "T2", reason: "", path: "T2/maybe.JPG"))
         entries.append(makeEntry(name: "sharp.JPG", tier: "T3", reason: "", path: "T3/sharp.JPG"))
         entries.append(makeEntry(name: "dry.JPG", tier: "T1", reason: "", path: "T1/dry.JPG", dryRun: true))
         entries.append(makeEntry(name: "unwritten.JPG", tier: "T2", reason: "", path: ""))
 
         let counts = ReviewCatalog.counts(entries: entries)
-        XCTAssertEqual(counts, TierCounts(t1: 1, t2: 1, t3: 1, rejects: 5))
+        XCTAssertEqual(counts, TierCounts(t1: 1, t1Rescue: 1, t2: 1, t3: 1, rejects: 5))
 
         let rejects = ReviewCatalog.photos(in: .rejects, entries: entries)
         XCTAssertEqual(rejects.count, 5)
@@ -30,6 +31,8 @@ final class PhotoRelocationTests: XCTestCase {
         XCTAssertEqual(ReviewPhoto(entry: entries[0]).placeText, "Reject · Blur")
         XCTAssertEqual(ReviewPhoto(entry: entries[5]).placeText, "T1")
         XCTAssertEqual(ReviewPhoto(entry: entries[5]).gradePoints, 91)
+        XCTAssertEqual(ReviewPhoto(entry: entries[6]).placeText, "T1Rescue")
+        XCTAssertEqual(ReviewCatalog.bucket(of: entries[6]), .t1Rescue)
         XCTAssertTrue(ReviewCatalog.photos(in: .t1, entries: entries).allSatisfy { !$0.entry.dryRun })
     }
 
@@ -136,11 +139,12 @@ final class PhotoRelocationTests: XCTestCase {
                 reason: RejectReason.allCases.first { $0.folderName == folder }?.rawValue ?? "blur",
                 path: "Rejects/\(folder)/\(name)"
             )
-            let kept = try CopiedPhotoMover.relocate(entry: entry, to: .t1, runFolder: fixture.runFolder)
-            XCTAssertEqual(kept.destinationRelativePath, "T1/\(name)")
-            XCTAssertEqual(kept.tier, "T1")
+            let kept = try CopiedPhotoMover.relocate(entry: entry, to: ReviewBucket.keepDestination, runFolder: fixture.runFolder)
+            XCTAssertEqual(kept.destinationRelativePath, "T1Rescue/\(name)")
+            XCTAssertEqual(kept.tier, "T1Rescue")
             XCTAssertEqual(kept.primaryReason, "")
             XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.runFolder.appendingPathComponent("Rejects/\(folder)/\(name)").path))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.runFolder.appendingPathComponent("T1/\(name)").path))
         }
 
         let fixture = try Fixture()
