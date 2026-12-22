@@ -8,9 +8,20 @@ public enum DestinationLayout {
     public static let summaryFileName = "cull-summary.txt"
     public static let usedConfigFileName = "racecull-config.used.json"
 
+    public static let t1RescueFolder = "T1Rescue"
+
+    /// Folders auto-cull writes into. `T1Rescue` is review-only and is not in this list.
+    public static func autoCullFolders() -> [String] {
+        ["T1", "T2", "T3"] + RejectReason.allCases.map { "Rejects/\($0.folderName)" }
+    }
+
+    /// Top-level review folders, including the Wave 2 rescue bucket.
+    public static let reviewFolders = ["T1", "T1Rescue", "T2", "T3", "Rejects"]
+
     public static func folder(tier: Tier, reason: RejectReason?) -> String {
         switch tier {
         case .t1: return "T1"
+        case .t1Rescue: return t1RescueFolder
         case .t2: return "T2"
         case .t3: return "T3"
         case .reject:
@@ -19,7 +30,7 @@ public enum DestinationLayout {
     }
 
     public static func tierFolders() -> [String] {
-        ["T1", "T2", "T3"] + RejectReason.allCases.map { "Rejects/\($0.folderName)" }
+        autoCullFolders()
     }
 
     /// Never overwrites. `DSC00001.JPG` becomes `DSC00001_2.JPG` when the name is taken.

@@ -45,16 +45,17 @@ final class DestinationLayoutTests: XCTestCase {
 
             let keepEntry = entry(name: "DSC00001.JPG", tier: "T2", reason: "", path: "T2/DSC00001.JPG")
             let rejectEntry = entry(name: "DSC00002.JPG", tier: "Reject", reason: "blur", path: "Rejects/Blur/DSC00002.JPG")
-            let moved = try CopiedPhotoMover.relocate(entry: keepEntry, to: .t1, runFolder: runFolder)
-            XCTAssertEqual(moved.destinationRelativePath, "T1/DSC00001.JPG")
-            XCTAssertTrue(FileManager.default.fileExists(atPath: runFolder.appendingPathComponent("T1/DSC00001.JPG").path))
+            let moved = try CopiedPhotoMover.relocate(entry: keepEntry, to: ReviewBucket.keepDestination, runFolder: runFolder)
+            XCTAssertEqual(moved.destinationRelativePath, "T1Rescue/DSC00001.JPG")
+            XCTAssertEqual(moved.tier, "T1Rescue")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: runFolder.appendingPathComponent("T1Rescue/DSC00001.JPG").path))
             XCTAssertFalse(FileManager.default.fileExists(atPath: keeper.path))
 
             let deleted = try CopiedPhotoDeleter.deleteCopy(entry: rejectEntry, runFolder: runFolder)
             XCTAssertEqual(deleted.destinationRelativePath, "")
             XCTAssertTrue(deleted.secondaryReasons.contains(CopiedPhotoDeleter.copyDeletedMarker))
             XCTAssertFalse(FileManager.default.fileExists(atPath: reject.path))
-            XCTAssertEqual(try Data(contentsOf: runFolder.appendingPathComponent("T1/DSC00001.JPG")), Data("keeper".utf8))
+            XCTAssertEqual(try Data(contentsOf: runFolder.appendingPathComponent("T1Rescue/DSC00001.JPG")), Data("keeper".utf8))
         }
     }
 

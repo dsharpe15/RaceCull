@@ -77,6 +77,9 @@ public struct WaterfallCounts: Equatable, Sendable {
         for entry in entries {
             switch entry.tier {
             case Tier.t1.rawValue: counts.t1 += 1
+            case Tier.t1Rescue.rawValue:
+                // Review-only Wave 2 keepers. Auto-cull never writes this tier.
+                break
             case Tier.t2.rawValue: counts.t2 += 1
             case Tier.t3.rawValue: counts.t3 += 1
             default:

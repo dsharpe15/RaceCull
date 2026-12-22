@@ -6,6 +6,7 @@ enum Theme {
     static let text = Color.white
     static let secondary = Color(white: 0.78)
     static let t1 = Color(red: 0.55, green: 1.0, blue: 0.72)
+    static let t1Rescue = Color(red: 0.45, green: 0.92, blue: 0.95)
     static let t2 = Color(red: 1.0, green: 0.88, blue: 0.35)
     static let t3 = Color(red: 0.55, green: 0.82, blue: 1.0)
     static let bad = Color(red: 1.0, green: 0.55, blue: 0.48)

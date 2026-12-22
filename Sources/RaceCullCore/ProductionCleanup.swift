@@ -77,7 +77,7 @@ public enum FieldCleanupError: Error, Equatable, CustomStringConvertible {
 
 public enum ProductionCleaner {
     /// Top-level folders a run is allowed to remove JPEGs from. `logs/` is never one of them.
-    public static let productionFolders = ["T1", "T2", "T3", "Rejects"]
+    public static let productionFolders = DestinationLayout.reviewFolders
 
     public static func formatBytes(_ bytes: Int64) -> String {
         let value = max(0, bytes)
@@ -127,7 +127,7 @@ public enum ProductionCleaner {
 
     /// Deletes only JPEGs the plan listed, and only after each path is checked again.
     /// Symlinks are never followed. The manifest's source path (the SD card) is never opened.
-    /// Clear Rejects appends `copy_deleted` and leaves T1/T2/T3 and `logs/` in place.
+    /// Clear Rejects appends `copy_deleted` and leaves T1/T1Rescue/T2/T3 and `logs/` in place.
     /// Delete Production Copies, when every listed file is removed, archives the active logs
     /// so the next race does not skip files.
     public static func perform(
@@ -367,7 +367,11 @@ public enum ProductionCleaner {
 
     private static func isProductionPath(_ relativePath: String) -> Bool {
         let lower = relativePath.lowercased()
-        return lower.hasPrefix("t1/") || lower.hasPrefix("t2/") || lower.hasPrefix("t3/") || lower.hasPrefix("rejects/")
+        return lower.hasPrefix("t1/")
+            || lower.hasPrefix("t1rescue/")
+            || lower.hasPrefix("t2/")
+            || lower.hasPrefix("t3/")
+            || lower.hasPrefix("rejects/")
     }
 
     private static func isSymbolicLink(_ url: URL, fileManager: FileManager) -> Bool {

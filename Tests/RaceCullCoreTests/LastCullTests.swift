@@ -26,6 +26,7 @@ final class LastCullTests: XCTestCase {
         XCTAssertEqual(restored.photos[.rejects]?.map(\.copiedFilename), ["DSC00004.JPG"])
         XCTAssertEqual(restored.photos[.t2], [])
         XCTAssertEqual(restored.photos[.t3], [])
+        XCTAssertEqual(restored.photos[.t1Rescue], [])
         XCTAssertEqual(restored.urls[.t1]?.map(\.lastPathComponent), ["DSC00001.JPG"])
         XCTAssertEqual(restored.urls[.rejects]?.map(\.lastPathComponent), ["DSC00004.JPG"])
 
@@ -282,6 +283,35 @@ final class LastCullTests: XCTestCase {
             LastCullLibrary.openableCards(in: race, destinationRoot: fixture.root).map(\.name),
             ["Card 1", "Card 3"]
         )
+    }
+
+    func testOlderCullWithoutT1RescueStillOpensAndANewRescueFolderIsRestored() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let older = fixture.root.appendingPathComponent("Older-Race", isDirectory: true)
+        try FileManager.default.createDirectory(at: older.appendingPathComponent("T1", isDirectory: true), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: older.appendingPathComponent("T2", isDirectory: true), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: older.appendingPathComponent("Rejects/Blur", isDirectory: true), withIntermediateDirectories: true)
+        _ = try fixture.write("t1", to: "Older-Race/T1/DSC00001.JPG")
+        try fixture.writeManifest(older, entries: [
+            entry(name: "DSC00001.JPG", tier: "T1", reason: "", path: "T1/DSC00001.JPG", dryRun: false)
+        ])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: older.appendingPathComponent("T1Rescue").path))
+
+        let olderRestored = CullRestore.load(runFolder: older)
+        XCTAssertTrue(olderRestored.hasCopies)
+        XCTAssertEqual(olderRestored.counts, TierCounts(t1: 1, t1Rescue: 0, t2: 0, t3: 0, rejects: 0))
+        XCTAssertEqual(olderRestored.photos[.t1Rescue], [])
+
+        _ = try fixture.write("rescued", to: "Older-Race/T1Rescue/DSC00009.JPG")
+        try fixture.writeManifest(older, entries: [
+            entry(name: "DSC00009.JPG", tier: "T1Rescue", reason: "", path: "T1Rescue/DSC00009.JPG", dryRun: false)
+        ])
+        let withRescue = CullRestore.load(runFolder: older)
+        XCTAssertEqual(withRescue.counts.t1, 1)
+        XCTAssertEqual(withRescue.counts.t1Rescue, 1)
+        XCTAssertEqual(withRescue.photos[.t1Rescue]?.map(\.copiedFilename), ["DSC00009.JPG"])
+        XCTAssertEqual(ReviewCatalog.bucket(of: withRescue.photos[.t1Rescue]![0].entry), .t1Rescue)
     }
 
     private func entry(

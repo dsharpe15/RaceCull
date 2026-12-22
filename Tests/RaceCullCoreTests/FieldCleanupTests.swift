@@ -85,6 +85,7 @@ final class FieldCleanupTests: XCTestCase {
         defer { fixture.cleanup() }
         let card = try fixture.write("do-not-touch", to: "card/DSC00001.JPG", insideRun: false)
         _ = try fixture.write("t1", to: "T1/DSC00001.JPG")
+        _ = try fixture.write("rescue", to: "T1Rescue/DSC00005.JPG")
         _ = try fixture.write("t2", to: "T2/DSC00002.JPG")
         _ = try fixture.write("t3", to: "T3/DSC00003.JPEG")
         _ = try fixture.write("reject", to: "Rejects/Manual/DSC00004.JPG")
@@ -99,15 +100,16 @@ final class FieldCleanupTests: XCTestCase {
         XCTAssertTrue(manifestBefore.contains("DSC00001.JPG"))
 
         let plan = ProductionCleaner.plan(scope: .productionCopies, runFolder: fixture.runFolder)
-        XCTAssertEqual(plan.fileCount, 4)
-        XCTAssertTrue(plan.message.contains("Delete 4 files"))
+        XCTAssertEqual(plan.fileCount, 5)
+        XCTAssertTrue(plan.message.contains("Delete 5 files"))
         XCTAssertTrue(plan.message.contains("Your SD card is untouched."))
 
         let result = try ProductionCleaner.perform(plan, runFolder: fixture.runFolder, now: fixture.now)
-        XCTAssertEqual(result.deletedCount, 4)
+        XCTAssertEqual(result.deletedCount, 5)
         XCTAssertEqual(result.failedCount, 0)
         XCTAssertTrue(result.manifestReset)
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.runFolder.appendingPathComponent("T1/DSC00001.JPG").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.runFolder.appendingPathComponent("T1Rescue/DSC00005.JPG").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.runFolder.appendingPathComponent("T2/DSC00002.JPG").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.runFolder.appendingPathComponent("T3/DSC00003.JPEG").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.runFolder.appendingPathComponent("Rejects/Manual/DSC00004.JPG").path))

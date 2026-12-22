@@ -247,9 +247,11 @@ public enum PhotoCropError: Error, Equatable, CustomStringConvertible {
 
 public enum CopiedPhotoCropper {
     /// Folder every saved crop is written into, regardless of the source photo's bucket.
-    public static let destinationFolder = ReviewBucket.t1.destinationFolder
+    /// Crops are Wave 2 keepers, so they land in T1Rescue and leave Wave 1 T1 alone.
+    public static let destinationFolder = ReviewBucket.t1Rescue.destinationFolder
+    public static let destinationBucket = ReviewBucket.t1Rescue
 
-    /// Writes a new JPEG into the run's T1 folder. The original copy stays in its current folder, and the SD card stays untouched.
+    /// Writes a new JPEG into the run's T1Rescue folder. The original copy stays in its current folder, and the SD card stays untouched.
     public static func save(
         jpegData: Data,
         from entry: ManifestEntry,
@@ -338,7 +340,7 @@ public enum CopiedPhotoCropper {
             fileSize: fileSize,
             key: key.value,
             sourceRelativePath: entry.sourceRelativePath,
-            tier: Tier.t1.rawValue,
+            tier: Tier.t1Rescue.rawValue,
             destinationRelativePath: relativePath,
             grade: entry.grade,
             primaryReason: "",

@@ -154,7 +154,7 @@ struct PhotoViewer: View {
             if let message = model.viewerMessage {
                 Text(message)
                     .font(.system(size: 17, weight: .semibold, design: .rounded))
-                    .foregroundStyle(model.viewerMessageIsError ? Theme.bad : Theme.t1)
+                    .foregroundStyle(model.viewerMessageIsError ? Theme.bad : Theme.t1Rescue)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
@@ -162,10 +162,16 @@ struct PhotoViewer: View {
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             if movePicker {
-                HStack(spacing: 8) {
-                    choice(.t2)
-                    choice(.t3)
-                    choice(.rejects)
+                VStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        choice(.t1)
+                        choice(.t1Rescue)
+                    }
+                    HStack(spacing: 8) {
+                        choice(.t2)
+                        choice(.t3)
+                        choice(.rejects)
+                    }
                 }
                 .transition(.opacity)
             }
@@ -174,9 +180,9 @@ struct PhotoViewer: View {
                 cropping = true
             }
             HStack(spacing: 10) {
-                barButton("Keep", color: Theme.t1, disabled: bucket == .t1) {
+                barButton("Keep", color: Theme.t1Rescue, disabled: bucket == .t1 || bucket == .t1Rescue) {
                     guard let current else { return }
-                    send(current, to: .t1)
+                    send(current, to: ReviewBucket.keepDestination)
                 }
                 barButton("Move", color: Theme.text, disabled: current == nil) {
                     movePicker.toggle()

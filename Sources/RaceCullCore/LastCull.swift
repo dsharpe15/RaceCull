@@ -135,9 +135,9 @@ public struct RestoredCull: Equatable, Sendable {
     public static let empty = RestoredCull(counts: TierCounts(), photos: [:], urls: [:], hasCopies: false)
 }
 
-/// Copied JPEGs still sitting in T1, T2, T3, and Rejects. Built with one directory walk.
+/// Copied JPEGs still sitting in T1, T1Rescue, T2, T3, and Rejects. Built with one directory walk.
 public enum CopiedJPEGIndex {
-    public static let productionFolders = ["T1", "T2", "T3", "Rejects"]
+    public static let productionFolders = DestinationLayout.reviewFolders
 
     /// Lowercased relative paths of regular JPEG files. Symlinks are skipped.
     public static func relativePaths(runFolder: URL, fileManager: FileManager = .default) -> Set<String> {
@@ -228,7 +228,7 @@ public enum CullRestore {
             }
         }
         let counts = ReviewCatalog.counts(entries: visible)
-        let hasCopies = counts.t1 + counts.t2 + counts.t3 + counts.rejects > 0
+        let hasCopies = counts.total > 0
         return RestoredCull(counts: counts, photos: photos, urls: urls, hasCopies: hasCopies)
     }
 }
